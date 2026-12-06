@@ -6,6 +6,16 @@ zodat elk profiel een eigen login, geschiedenis en instellingen heeft. Meerdere 
 
 > Dit gebruikt een niet-officiële Electron-optie. Een update van Claude kan het in theorie breken.
 
+![Claude Profiles met drie profielen en een draaiende Claude die nog niet is opgeslagen](docs/screenshot-licht.png)
+
+<details>
+<summary>Donkere modus</summary>
+
+Het programma volgt de licht/donker-instelling van Windows.
+
+![Claude Profiles in donkere modus](docs/screenshot-donker.png)
+</details>
+
 ## Installeren
 
 Download `ClaudeProfiles-Setup-<versie>.exe` bij [Releases](https://github.com/ericbruggema/ClaudeProfiles/releases/latest) en voer het uit.
