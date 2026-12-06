@@ -2,11 +2,25 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Claude Profiles"
-        Width="580" Height="460" MinWidth="460" MinHeight="320"
+        Width="760" Height="480" MinWidth="600" MinHeight="320"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="Vis" />
         <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <!-- Quiet square icon button; every one has a tooltip, also when disabled. -->
+        <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontFamily" Value="{StaticResource Icons}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="300" />
+        </Style>
     </Window.Resources>
 
     <Grid x:Name="Root" Margin="20,16,20,16">
@@ -28,41 +42,44 @@
             <ItemsControl x:Name="List">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Padding="14,10" Margin="0,0,0,8" CornerRadius="6" BorderThickness="1"
+                        <Border Padding="14,8,8,8" Margin="0,0,0,8" CornerRadius="6" BorderThickness="1"
                                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <DockPanel>
+                                <Ellipse DockPanel.Dock="Left" Width="10" Height="10" Margin="0,0,14,0" VerticalAlignment="Center" Fill="{Binding DotBrush}" />
 
-                                <Ellipse Width="10" Height="10" Margin="0,0,14,0" VerticalAlignment="Center" Fill="{Binding DotBrush}" />
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource IconButton}" Click="Problems_Click" Content="&#xE7BA;"
+                                            Foreground="{Binding ProblemBrush}" ToolTip="{Binding ProblemTip}"
+                                            Visibility="{Binding HasProblem, Converter={StaticResource Vis}}" />
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <!-- Main action: filled when it starts or saves something, quiet when it only brings the window forward. -->
+                                    <Button Style="{DynamicResource AccentButtonStyle}" Width="36" Height="34" Padding="0" Margin="4,0,0,0"
+                                            FontFamily="{StaticResource Icons}" FontSize="16" Click="Action_Click"
+                                            Content="{Binding ActionGlyph}" ToolTip="{Binding ActionText}"
+                                            Visibility="{Binding ActionIsPrimary, Converter={StaticResource Vis}}" />
+                                    <Button Style="{StaticResource IconButton}" Click="Action_Click" Content="&#xE8A7;" ToolTip="Naar voren"
+                                            Visibility="{Binding ActionIsFocus, Converter={StaticResource Vis}}" />
+
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding IsSaved, Converter={StaticResource Vis}}">
+                                        <Button Style="{StaticResource IconButton}" Click="Switch_Click" Content="&#xE8AB;"
+                                                ToolTip="Wisselen naar dit profiel (sluit de andere profielen)" />
+                                        <Button Style="{StaticResource IconButton}" Click="Stop_Click" Content="&#xE711;"
+                                                IsEnabled="{Binding Running}" ToolTip="{Binding StopTip}" />
+                                        <Button Style="{StaticResource IconButton}" Click="Folder_Click" Content="&#xE838;"
+                                                IsEnabled="{Binding FolderExists}" ToolTip="Map openen in Verkenner" />
+                                        <Button Style="{StaticResource IconButton}" Click="More_Click" Content="&#xE712;" ToolTip="Meer" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding FullFolder}">
                                         <Run Text="{Binding StatusText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding Folder, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
-
-                                <Button Grid.Column="2" Margin="8,0,0,0" Padding="8,4" Click="Problems_Click"
-                                        Visibility="{Binding HasProblem, Converter={StaticResource Vis}}"
-                                        ToolTip="{Binding ProblemTip}" Background="Transparent" BorderThickness="0">
-                                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="16" Foreground="{Binding ProblemBrush}" />
-                                </Button>
-
-                                <Button Grid.Column="3" Margin="8,0,0,0" MinWidth="104" Content="{Binding ActionText}" Click="Action_Click" />
-
-                                <Button Grid.Column="4" Margin="6,0,0,0" Padding="8,4" Click="More_Click" ToolTip="Meer"
-                                        Visibility="{Binding IsSaved, Converter={StaticResource Vis}}">
-                                    <TextBlock Text="&#xE712;" FontFamily="{StaticResource Icons}" FontSize="16" />
-                                </Button>
-                            </Grid>
+                            </DockPanel>
                         </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -70,21 +87,23 @@
         </ScrollViewer>
 
         <!-- Footer -->
-        <DockPanel Grid.Row="2" Margin="0,8,0,0" LastChildFill="False">
-            <Button x:Name="AddButton" DockPanel.Dock="Left" Click="Add_Click" Style="{DynamicResource AccentButtonStyle}">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE710;" FontFamily="{StaticResource Icons}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Text="Account toevoegen" />
-                </StackPanel>
-            </Button>
-            <Button DockPanel.Dock="Left" Margin="8,0,0,0" Click="CheckAll_Click">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE73E;" FontFamily="{StaticResource Icons}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Text="Alles controleren" />
-                </StackPanel>
-            </Button>
-            <CheckBox x:Name="AutostartBox" DockPanel.Dock="Right" Content="Starten met Windows" VerticalAlignment="Center"
-                      Click="Autostart_Click" ToolTip="Start Claude Profiles verborgen in het systeemvak bij het aanmelden." />
-        </DockPanel>
+        <Border Grid.Row="2" Margin="0,4,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+            <DockPanel LastChildFill="False">
+                <Button DockPanel.Dock="Left" Style="{DynamicResource AccentButtonStyle}" Width="36" Height="34" Padding="0"
+                        FontFamily="{StaticResource Icons}" FontSize="16" Content="&#xE8FA;" Click="Add_Click"
+                        ToolTip="Account toevoegen" />
+                <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE9D5;" Click="CheckAll_Click"
+                        ToolTip="Alles controleren" />
+                <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE72C;" Click="Refresh_Click"
+                        ToolTip="Vernieuwen" />
+
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE946;" Click="Info_Click"
+                        ToolTip="Over Claude Profiles" />
+                <ToggleButton x:Name="AutostartBox" DockPanel.Dock="Right" Width="36" Height="34" Padding="0"
+                              FontFamily="{StaticResource Icons}" FontSize="16" Content="&#xE7E8;" Click="Autostart_Click"
+                              ToolTipService.InitialShowDelay="300" />
+            </DockPanel>
+        </Border>
     </Grid>
 </Window>

@@ -19,19 +19,17 @@ Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en s
 ## Gebruik
 
 - **Eerste start:** het programma vraagt een naam voor het account dat Claude nu gebruikt en slaat dat op.
-- **Kaart per profiel:**
-  - groen bolletje = draait, grijs = gesloten
-  - **Openen** start het profiel; draait het al, dan heet de knop **Naar voren** en haalt hij het venster naar voren
-  - ⚠ verschijnt als een controle iets vindt; klik erop voor de details
-  - **⋯** opent een menu:
-    - Wisselen naar dit profiel (sluit eerst de andere profielen)
-    - Sluiten
-    - Hernoemen
-    - Map openen
-    - Snelkoppeling op bureaublad
-    - Controles bekijken
-    - Verwijderen (optioneel met de gegevensmap)
-- **Account toevoegen:** maakt `%APPDATA%\Claude-<naam>` en opent Claude meteen, zodat je kunt inloggen.
+- **Kaart per profiel:** groen bolletje = draait, grijs = gesloten. De knoppen zijn iconen; houd de muis erop voor een uitleg.
+  - ⚠ **Controles**: verschijnt als een controle iets vindt; klik erop voor de details
+  - ▶ **Openen**: start het profiel. Draait het al, dan wordt het **Naar voren** en haalt het het venster naar voren
+  - ⇄ **Wisselen**: sluit eerst de andere profielen en opent dan dit profiel
+  - ✕ **Sluiten**: sluit Claude voor dit profiel
+  - 📁 **Map openen** in Verkenner
+  - **⋯ Meer**: hernoemen, snelkoppeling op het bureaublad, controles bekijken, verwijderen (optioneel met de gegevensmap)
+- **Onderbalk:**
+  - **Account toevoegen**: maakt `%APPDATA%\Claude-<naam>` en opent Claude meteen, zodat je kunt inloggen
+  - **Alles controleren** en **Vernieuwen**
+  - ⏻ **Starten met Windows** (aan/uit) en ⓘ **Over** (versie, paden en een link naar GitHub)
 - **Niet opgeslagen:** draait er een Claude met een map die nog niet in de lijst staat, dan zie je die met een knop **Opslaan**.
 - **Systeemvak:**
   - het kruisje verbergt het venster naar het systeemvak

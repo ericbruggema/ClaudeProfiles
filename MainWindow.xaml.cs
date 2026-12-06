@@ -21,7 +21,9 @@ public sealed class Row : INotifyPropertyChanged
     List<CheckResult> checks = [];
 
     public string Name { get => name; set => Set(ref name, value); }
-    public bool Running { get => running; set { if (Set(ref running, value)) Changed(nameof(DotBrush), nameof(StatusText), nameof(ActionText)); } }
+    public bool Running { get => running; set { if (Set(ref running, value)) Changed(nameof(DotBrush), nameof(StatusText), nameof(ActionText), nameof(ActionGlyph), nameof(ActionIsPrimary), nameof(ActionIsFocus), nameof(StopTip)); } }
+    bool folderExists;
+    public bool FolderExists { get => folderExists; set => Set(ref folderExists, value); }
     public List<CheckResult> Checks { get => checks; set { checks = value; Changed(nameof(HasProblem), nameof(ProblemBrush), nameof(ProblemTip)); } }
 
     public bool IsSaved => Profile != null;
@@ -29,7 +31,12 @@ public sealed class Row : INotifyPropertyChanged
     public string FullFolder => Dir;
     public Brush DotBrush => Running ? Dialogs.Green : Dialogs.Gray;
     public string StatusText => !IsSaved ? "Draait · niet opgeslagen" : Running ? "Draait" : "Gesloten";
-    public string ActionText => !IsSaved ? "Opslaan" : Running ? "Naar voren" : "Openen";
+    public string ActionText => !IsSaved ? "Opslaan als profiel" : Running ? "Naar voren" : "Openen";
+    public string ActionGlyph => !IsSaved ? "" : ""; // Save / Play
+    /// <summary>Filled button when the action starts or saves something; a quiet one when it only brings the window forward.</summary>
+    public bool ActionIsPrimary => !IsSaved || !Running;
+    public bool ActionIsFocus => !ActionIsPrimary;
+    public string StopTip => Running ? "Sluiten" : "Sluiten (draait niet)";
 
     Level Worst => checks.Count == 0 ? Level.Ok : checks.Max(c => c.Level);
     public bool HasProblem => Worst != Level.Ok;
@@ -67,12 +74,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.config = config;
         List.ItemsSource = rows;
-        AutostartBox.IsChecked = Autostart.Enabled;
+        ShowAutostart();
 
         timer.Tick += async (_, _) => { if (IsVisible && WindowState != WindowState.Minimized) await RefreshAsync(); };
         timer.Start();
         statusClear.Tick += (_, _) => { statusClear.Stop(); if (!busy) StatusText.Text = ""; };
-        IsVisibleChanged += async (_, _) => { if (IsVisible) { AutostartBox.IsChecked = Autostart.Enabled; await RefreshAsync(); } };
+        IsVisibleChanged += async (_, _) => { if (IsVisible) { ShowAutostart(); await RefreshAsync(); } };
         Closing += (_, e) =>
         {
             if (ExitRequested) return;
@@ -146,6 +153,7 @@ public partial class MainWindow : Window
             var row = rows.FirstOrDefault(r => r.Profile == p) ?? new Row { Profile = p, Dir = p.FullDataDir };
             row.Name = p.Name;
             row.Running = Actions.IsRunning(p, running);
+            row.FolderExists = Directory.Exists(row.Dir);
             row.Checks = checks[i];
             wanted.Add(row);
         }
@@ -352,11 +360,7 @@ public partial class MainWindow : Window
             menu.Items.Add(mi);
         }
 
-        Item("Wisselen naar dit profiel", "", async () => await OpenAsync(p, closeOthers: true));
-        Item("Sluiten", "", async () => await CloseProfileAsync(p), enabled: row.Running);
-        menu.Items.Add(new Separator());
         Item("Hernoemen…", "", async () => await RenameAsync(p));
-        Item("Map openen in Verkenner", "", () => OpenFolder(p.FullDataDir), enabled: Directory.Exists(p.FullDataDir));
         Item("Snelkoppeling op bureaublad", "", () => CreateShortcut(p));
         Item("Controles bekijken", "", () => ShowChecks(row));
         menu.Items.Add(new Separator());
@@ -364,14 +368,53 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
+    async void Switch_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender).Profile is { } p) await OpenAsync(p, closeOthers: true);
+    }
+
+    async void Stop_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender).Profile is { } p) await CloseProfileAsync(p);
+    }
+
+    void Folder_Click(object sender, RoutedEventArgs e) => OpenFolder(RowOf(sender).Dir);
+
     async void Add_Click(object sender, RoutedEventArgs e) => await AddAsync();
 
     async void CheckAll_Click(object sender, RoutedEventArgs e) => await CheckAllAsync();
+
+    async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshAsync(findExe: true);
+        Flash("Bijgewerkt.");
+    }
+
+    const string RepoUrl = "https://github.com/ericbruggema/ClaudeProfiles";
+
+    void Info_Click(object sender, RoutedEventArgs e)
+    {
+        var v = typeof(MainWindow).Assembly.GetName().Version;
+        if (Dialogs.Confirm(Owner_, "Over Claude Profiles",
+                $"Claude Profiles {v?.ToString(3)}\n\nWerk met meerdere accounts in Claude Desktop.\n\n" +
+                $"Claude: {exe ?? "niet gevonden"}\nInstellingen: {ProfileStore.FilePath}\n\n{RepoUrl}",
+                "GitHub openen", "Sluiten"))
+            Process.Start(new ProcessStartInfo(RepoUrl) { UseShellExecute = true });
+    }
 
     void Autostart_Click(object sender, RoutedEventArgs e)
     {
         try { Autostart.Enabled = AutostartBox.IsChecked == true; }
         catch (Exception ex) { Dialogs.Error(Owner_, "Instellen mislukt: " + ex.Message); }
-        AutostartBox.IsChecked = Autostart.Enabled;
+        ShowAutostart();
+    }
+
+    void ShowAutostart()
+    {
+        bool on = Autostart.Enabled;
+        AutostartBox.IsChecked = on;
+        AutostartBox.ToolTip = on
+            ? "Starten met Windows: aan\nClaude Profiles start verborgen in het systeemvak bij het aanmelden."
+            : "Starten met Windows: uit";
     }
 }
