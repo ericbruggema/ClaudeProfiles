@@ -1,0 +1,93 @@
+# Claude Profiles
+
+Een klein Windows-programma om met meerdere accounts in **Claude Desktop** te werken.
+Elk account (profiel) heeft een eigen gegevensmap. Claude wordt gestart met `--user-data-dir=<map>`,
+zodat elk profiel een eigen login, geschiedenis en instellingen heeft. Meerdere profielen kunnen tegelijk open staan.
+
+> Dit gebruikt een niet-officiële Electron-optie. Een update van Claude kan het in theorie breken.
+
+## Installeren
+
+Download `ClaudeProfiles-Setup-<versie>.exe` bij [Releases](https://github.com/ericbruggema/ClaudeProfiles/releases/latest) en voer het uit.
+
+- Geen beheerdersrechten nodig: het installeert in `%LOCALAPPDATA%\Programs\ClaudeProfiles`.
+- **Starten met Windows** staat standaard aan (verborgen in het systeemvak). Je kunt het in de installer uitzetten, of later met het vinkje in het programma.
+- Verwijderen gaat via *Instellingen → Apps*. Dan wordt ook de autostart verwijderd. Je profielen en Claude-gegevens blijven staan.
+
+Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en starten. .NET zit in de exe.
+
+## Gebruik
+
+- **Eerste start:** het programma vraagt een naam voor het account dat Claude nu gebruikt en slaat dat op.
+- **Kaart per profiel:**
+  - groen bolletje = draait, grijs = gesloten
+  - **Openen** start het profiel; draait het al, dan heet de knop **Naar voren** en haalt hij het venster naar voren
+  - ⚠ verschijnt als een controle iets vindt; klik erop voor de details
+  - **⋯** opent een menu:
+    - Wisselen naar dit profiel (sluit eerst de andere profielen)
+    - Sluiten
+    - Hernoemen
+    - Map openen
+    - Snelkoppeling op bureaublad
+    - Controles bekijken
+    - Verwijderen (optioneel met de gegevensmap)
+- **Account toevoegen:** maakt `%APPDATA%\Claude-<naam>` en opent Claude meteen, zodat je kunt inloggen.
+- **Niet opgeslagen:** draait er een Claude met een map die nog niet in de lijst staat, dan zie je die met een knop **Opslaan**.
+- **Systeemvak:**
+  - het kruisje verbergt het venster naar het systeemvak
+  - rechtsklik op het pictogram om te wisselen (het actieve profiel heeft een vinkje)
+  - kies **Afsluiten** in dat menu om het programma echt te stoppen
+- **Starten met Windows:** start het programma verborgen in het systeemvak.
+
+## Controles
+
+De controles draaien vóór het starten en worden ook in de lijst getoond.
+
+| Controle | Bij probleem |
+|---|---|
+| Claude.exe gevonden: lopend proces, `%LOCALAPPDATA%\AnthropicClaude` of de Store-installatie | fout |
+| Unieke naam en unieke map per profiel | fout |
+| Map onder `%APPDATA%` (nodig voor Cowork/agent) | waarschuwing |
+| Map bestaat, inloggegevens aanwezig | waarschuwing |
+| `claude_desktop_config.json` is geldige JSON | fout |
+| MCP-servers: opdracht te vinden en paden in `args` bestaan | waarschuwing |
+
+Bij een fout vraagt het programma of je toch wilt starten.
+
+## Opdrachtregel
+
+Deze opdrachten werken voor snelkoppelingen en scripts; er opent dan geen venster.
+
+```
+ClaudeProfiles open   <naam> [--force]
+ClaudeProfiles switch <naam> [--force]
+ClaudeProfiles close  <naam>
+ClaudeProfiles list
+ClaudeProfiles check
+ClaudeProfiles add    <naam>
+ClaudeProfiles save   <naam>
+ClaudeProfiles remove <naam> [--delete-data]
+ClaudeProfiles --tray
+```
+
+## Instellingen
+
+De instellingen staan in `%APPDATA%\ClaudeProfiles\profiles.json`. Wordt Claude niet gevonden, vul dan `"claudeExe"` in:
+
+```json
+{
+  "claudeExe": "C:\\Users\\jij\\AppData\\Local\\AnthropicClaude\\claude.exe",
+  "profiles": [ { "name": "Werk", "dataDir": "%APPDATA%\\Claude" } ]
+}
+```
+
+## Zelf bouwen
+
+Hiervoor heb je de .NET 10 SDK (of nieuwer) en [Inno Setup 6](https://jrsoftware.org/isinfo.php) nodig.
+
+```
+.\build.ps1
+```
+
+Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.exe`. De versie komt uit `ClaudeProfiles.csproj`.
+Het installerscript staat in `installer\ClaudeProfiles.iss`.
