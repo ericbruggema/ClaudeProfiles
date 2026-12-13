@@ -44,7 +44,10 @@ public static class Actions
         if (!Directory.Exists(dir))
             throw new UserError($"Geen Claude-gegevens gevonden in {Paths.Pretty(dir)}. Start Claude en log eerst in.");
 
-        var profile = new Profile { Name = name, DataDir = Paths.ToStored(dir) };
+        // Claude's own default folder is stored as "default", so it keeps working when Claude moves it.
+        var profile = ClaudeApp.IsDefaultLocation(dir) && !config.Profiles.Any(p => p.IsDefault)
+            ? new Profile { Name = name, IsDefault = true }
+            : new Profile { Name = name, DataDir = Paths.ToStored(dir) };
         config.Profiles.Add(profile);
         ProfileStore.Save(config);
         return profile;
@@ -56,7 +59,7 @@ public static class Actions
         ProfileStore.Save(config);
     }
 
-    public static bool IsDefaultFolder(Profile p) => Paths.Same(p.FullDataDir, ClaudeApp.DefaultDataDir());
+    public static bool IsDefaultFolder(Profile p) => p.IsDefault || ClaudeApp.IsDefaultLocation(p.FullDataDir);
 
     /// <summary>Removes the profile from the list. The data folder stays; see <see cref="DeleteData"/>.</summary>
     public static void Remove(Config config, Profile profile)
@@ -79,7 +82,8 @@ public static class Actions
         if (closeOthers)
             foreach (var r in ClaudeApp.GetRunning().Where(r => !Paths.Same(r.DataDir, profile.FullDataDir)))
                 ClaudeApp.Stop(r);
-        ClaudeApp.Start(exe, profile.FullDataDir);
+        // The default profile starts without --user-data-dir, so Claude itself picks (and may move) its folder.
+        ClaudeApp.Start(exe, profile.IsDefault ? null : profile.FullDataDir);
     }
 
     /// <returns>false when the profile was not running.</returns>

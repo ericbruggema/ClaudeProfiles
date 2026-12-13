@@ -14,7 +14,9 @@ namespace ClaudeProfiles;
 public sealed class Row : INotifyPropertyChanged
 {
     public Profile? Profile { get; init; }
-    public string Dir { get; init; } = "";
+    string dir = "";
+    /// <summary>Data folder. Updated on every refresh: the default profile's folder can move when Claude updates.</summary>
+    public string Dir { get => dir; set { if (Set(ref dir, value)) Changed(nameof(Folder), nameof(FullFolder)); } }
 
     string name = "";
     bool running;
@@ -152,6 +154,7 @@ public partial class MainWindow : Window
             if (!config.Profiles.Contains(p)) continue; // removed while refreshing
             var row = rows.FirstOrDefault(r => r.Profile == p) ?? new Row { Profile = p, Dir = p.FullDataDir };
             row.Name = p.Name;
+            row.Dir = p.FullDataDir;
             row.Running = Actions.IsRunning(p, running);
             row.FolderExists = Directory.Exists(row.Dir);
             row.Checks = checks[i];

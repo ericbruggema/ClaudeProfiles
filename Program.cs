@@ -63,7 +63,7 @@ public static class Program
             "Eerst sla ik het account op dat Claude nu gebruikt.\nHoe wil je dit account noemen? (bijvoorbeeld je e-mailadres)",
             "Standaard", ok: "Opslaan") ?? "Standaard";
         if (name.Contains('"')) name = name.Replace("\"", "");
-        config.Profiles.Add(new Profile { Name = name, DataDir = Paths.ToStored(ClaudeApp.DefaultDataDir()) });
+        config.Profiles.Add(new Profile { Name = name, IsDefault = true });
         ProfileStore.Save(config);
     }
 }

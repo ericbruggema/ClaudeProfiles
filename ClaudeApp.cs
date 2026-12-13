@@ -9,31 +9,102 @@ public static partial class ClaudeApp
 {
     public record Instance(int Pid, string ExePath, string DataDir);
 
-    /// <summary>The data folder Claude Desktop uses when started normally (no --user-data-dir).</summary>
+    const string MovedMarker = ".user-data-left.";
+    static (string Dir, long Ticks)? cachedDefault;
+
+    /// <summary>
+    /// The data folder Claude Desktop uses when started normally (no --user-data-dir).
+    /// This changes between Claude versions:
+    /// <list type="bullet">
+    /// <item>regular installer: %APPDATA%\Claude</item>
+    /// <item>older Store (MSIX) versions: %LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude</item>
+    /// <item>newer Store versions: %LOCALAPPDATA%\Claude-Data\&lt;package&gt;. Claude moves the data there and leaves a
+    /// ".user-data-left.&lt;package&gt;" file in the old folder.</item>
+    /// </list>
+    /// The candidate with the most recently used Claude data wins.
+    /// </summary>
     public static string DefaultDataDir()
     {
-        var normal = Path.Combine(Paths.AppData, "Claude");
-        if (Directory.Exists(normal)) return Paths.Normalize(normal);
+        var now = Environment.TickCount64;
+        if (cachedDefault is { } c && now - c.Ticks < 3000) return c.Dir;
 
-        // Store/MSIX installs may redirect %APPDATA% into the package folder.
+        var best = DefaultCandidates()
+            .Where(d => HasUserData(d) && MovedTo(d) == null)
+            .Select(d => (dir: d, used: LastUsed(d)))
+            .OrderByDescending(x => x.used)
+            .Select(x => Paths.Normalize(x.dir))
+            .FirstOrDefault();
+
+        // Nothing there yet (fresh install): follow a move marker, otherwise the classic location.
+        best ??= DefaultCandidates().Select(MovedTo).FirstOrDefault(m => m != null)
+              ?? Paths.Normalize(Path.Combine(Paths.AppData, "Claude"));
+
+        cachedDefault = (best, now);
+        return best;
+    }
+
+    /// <summary>All places where Claude keeps (or kept) the data of its default account.</summary>
+    static IEnumerable<string> DefaultCandidates()
+    {
+        yield return Path.Combine(Paths.AppData, "Claude");
+
+        var moved = Path.Combine(Paths.LocalAppData, "Claude-Data");
+        if (Directory.Exists(moved))
+            foreach (var d in SafeDirs(moved, "*")) yield return d;
+
         var packages = Path.Combine(Paths.LocalAppData, "Packages");
         if (Directory.Exists(packages))
+            foreach (var pkg in SafeDirs(packages, "*Claude*"))
+                yield return Path.Combine(pkg, "LocalCache", "Roaming", "Claude");
+    }
+
+    static string[] SafeDirs(string dir, string pattern)
+    {
+        try { return Directory.GetDirectories(dir, pattern); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>True for any folder Claude uses or used for its default account, also after it moved.</summary>
+    public static bool IsDefaultLocation(string dir) =>
+        Paths.Same(dir, DefaultDataDir()) || DefaultCandidates().Any(c => Paths.Same(c, dir));
+
+    /// <summary>When Claude moved the data out of this folder, the new folder; otherwise null.</summary>
+    public static string? MovedTo(string dir)
+    {
+        try
         {
-            foreach (var pkg in Directory.GetDirectories(packages, "*Claude*"))
+            if (!Directory.Exists(dir)) return null;
+            foreach (var marker in Directory.EnumerateFiles(dir, MovedMarker + "*"))
             {
-                var redirected = Path.Combine(pkg, "LocalCache", "Roaming", "Claude");
-                if (Directory.Exists(redirected)) return Paths.Normalize(redirected);
+                var id = Path.GetFileName(marker)[MovedMarker.Length..];
+                var target = Path.Combine(Paths.LocalAppData, "Claude-Data", id);
+                if (id.Length > 0 && Directory.Exists(target)) return Paths.Normalize(target);
             }
         }
-        return Paths.Normalize(normal);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
     }
+
+    static bool HasUserData(string dir) =>
+        File.Exists(Path.Combine(dir, "Local State"))
+        || Directory.Exists(Path.Combine(dir, "Local Storage"))
+        || File.Exists(Path.Combine(dir, "config.json"));
+
+    static DateTime LastUsed(string dir) =>
+        new[] { "Local State", "Preferences", "config.json" }
+            .Select(f => Path.Combine(dir, f))
+            .Where(File.Exists)
+            .Select(File.GetLastWriteTimeUtc)
+            .DefaultIfEmpty(Directory.GetLastWriteTimeUtc(dir))
+            .Max();
 
     public static string? FindExe(string? configured)
     {
         if (!string.IsNullOrWhiteSpace(configured))
         {
             var p = Environment.ExpandEnvironmentVariables(configured);
-            return File.Exists(p) ? p : null;
+            if (File.Exists(p)) return p;
+            // The configured path may point into an old version folder (Store installs put the version in the path).
         }
 
         // 1. Take it from a running instance.
@@ -105,16 +176,19 @@ public static partial class ClaudeApp
         return (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim('"');
     }
 
-    /// <summary>Starts Claude for this data folder. If it is already running, Claude just brings that window to the front.</summary>
-    public static void Start(string exe, string dataDir)
+    /// <summary>
+    /// Starts Claude for this data folder, or with Claude's own default folder when dataDir is null.
+    /// If it is already running, Claude just brings that window to the front.
+    /// </summary>
+    public static void Start(string exe, string? dataDir)
     {
-        Directory.CreateDirectory(dataDir);
+        if (dataDir != null) Directory.CreateDirectory(dataDir);
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(exe)!,
         };
-        psi.ArgumentList.Add($"--user-data-dir={dataDir}");
+        if (dataDir != null) psi.ArgumentList.Add($"--user-data-dir={dataDir}");
         Process.Start(psi);
     }
 

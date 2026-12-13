@@ -47,6 +47,20 @@ Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en s
   - kies **Afsluiten** in dat menu om het programma echt te stoppen
 - **Starten met Windows:** start het programma verborgen in het systeemvak.
 
+## Standaardaccount en Claude-updates
+
+Het account dat Claude gebruikt als je het gewoon start, is het **standaardaccount**. Daarvoor slaat Claude Profiles geen map op.
+Het start Claude zonder `--user-data-dir`, zodat Claude zelf bepaalt waar die gegevens staan. Dat is nodig, omdat Claude die map bij updates verplaatst:
+
+| Claude-versie | Map van het standaardaccount |
+|---|---|
+| Gewone installer | `%APPDATA%\Claude` |
+| Oudere Store-versie | `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude` |
+| Nieuwere Store-versie | `%LOCALAPPDATA%\Claude-Data\claude_…` (in de oude map blijft een bestand `.user-data-left.…` achter) |
+
+Claude Profiles zoekt op al deze plekken en kiest de map die het laatst is gebruikt.
+Profielen uit oudere versies van Claude Profiles die nog naar een oude map wijzen, worden bij het starten vanzelf omgezet.
+
 ## Controles
 
 De controles draaien vóór het starten en worden ook in de lijst getoond.

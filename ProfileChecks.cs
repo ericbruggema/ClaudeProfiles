@@ -22,7 +22,7 @@ public static class ProfileChecks
 
         // Name and folder
         if (string.IsNullOrWhiteSpace(profile.Name)) Error("Profiel heeft geen naam.");
-        if (string.IsNullOrWhiteSpace(profile.DataDir)) { Error("Profiel heeft geen gegevensmap."); return r; }
+        if (!profile.IsDefault && string.IsNullOrWhiteSpace(profile.DataDir)) { Error("Profiel heeft geen gegevensmap."); return r; }
 
         var dir = profile.FullDataDir;
         var others = config.Profiles.Where(p => p != profile).ToList();
@@ -31,7 +31,10 @@ public static class ProfileChecks
         if (others.FirstOrDefault(p => Paths.Same(p.FullDataDir, dir)) is { } dup)
             Error($"Profiel '{dup.Name}' gebruikt dezelfde map. Elk profiel heeft een eigen map nodig.");
 
-        bool isDefault = Paths.Same(dir, ClaudeApp.DefaultDataDir());
+        bool isDefault = profile.IsDefault || Paths.Same(dir, ClaudeApp.DefaultDataDir());
+        if (profile.IsDefault) Ok("Standaardaccount van Claude; de map volgt Claude ook als een update hem verplaatst.");
+        if (!profile.IsDefault && ClaudeApp.MovedTo(dir) is { } moved)
+            Error($"Claude heeft de gegevens van deze map verplaatst naar {Paths.Pretty(moved)}. Herstart Claude Profiles om het profiel bij te werken.");
         if (!isDefault && !Paths.IsUnder(dir, Paths.AppData))
             Warn("Map staat niet onder %APPDATA%. Cowork/agent-functies werken daar mogelijk niet.");
 

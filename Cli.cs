@@ -29,7 +29,7 @@ static partial class Cli
             var config = ProfileStore.Load();
             if (!ProfileStore.Exists)
             {
-                config.Profiles.Add(new Profile { Name = "Standaard", DataDir = Paths.ToStored(ClaudeApp.DefaultDataDir()) });
+                config.Profiles.Add(new Profile { Name = "Standaard", IsDefault = true });
                 ProfileStore.Save(config);
             }
 
