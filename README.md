@@ -24,7 +24,7 @@ Download `ClaudeProfiles-Setup-<versie>.exe` bij [Releases](https://github.com/e
 - **Starten met Windows** staat standaard aan (verborgen in het systeemvak). Je kunt het in de installer uitzetten, of later met het vinkje in het programma.
 - Verwijderen gaat via *Instellingen → Apps*. Dan wordt ook de autostart verwijderd. Je profielen en Claude-gegevens blijven staan.
 
-Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en starten. .NET zit in de exe.
+Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en starten (één bestand van ongeveer 12 MB, er hoeft niets anders geïnstalleerd te worden).
 
 ## Gebruik
 
@@ -115,11 +115,29 @@ De instellingen staan in `%APPDATA%\ClaudeProfiles\profiles.json`. Wordt Claude 
 
 ## Zelf bouwen
 
-Hiervoor heb je de .NET 10 SDK (of nieuwer) en [Inno Setup 6](https://jrsoftware.org/isinfo.php) nodig.
+Claude Profiles is geschreven in [Rust](https://www.rust-lang.org/), met [Slint](https://slint.dev/) (Fluent-stijl) voor het venster.
+Versie 2.x was een C#/.NET-programma; die code staat nog in de git-geschiedenis (tag `v2.3.0`).
+
+Hiervoor heb je Rust (stable, `x86_64-pc-windows-msvc`) en [Inno Setup 6](https://jrsoftware.org/isinfo.php) nodig.
 
 ```
 .\build.ps1
 ```
 
-Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.exe`. De versie komt uit `ClaudeProfiles.csproj`.
-Het installerscript staat in `installer\ClaudeProfiles.iss`.
+Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.exe`. De versie komt uit `Cargo.toml`.
+
+| Map/bestand | Inhoud |
+|---|---|
+| `src/main.rs` | Start: opdrachtregel of venster, één venster tegelijk |
+| `src/ui.rs`, `ui/app.slint` | Venster, kaarten, dialoogvensters |
+| `src/tray.rs` | Pictogram en menu in het systeemvak |
+| `src/claude.rs` | Claude vinden, starten en sluiten; de standaardmap van Claude bepalen |
+| `src/store.rs` | `profiles.json` lezen en opslaan, oude profielen omzetten |
+| `src/checks.rs` | Controles per profiel |
+| `src/actions.rs` | Toevoegen, hernoemen, verwijderen, snelkoppeling, starten met Windows |
+| `src/cli.rs` | Opdrachtregel |
+| `src/log.rs` | Logboek |
+| `installer/ClaudeProfiles.iss` | Installer (Inno Setup) |
+
+Schermafbeeldingen voor deze README maak je met verzonnen profielen: start het programma met de omgevingsvariabele
+`CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark`. Je eigen gegevens worden dan niet gelezen of gewijzigd.

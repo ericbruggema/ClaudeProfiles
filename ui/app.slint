@@ -1,0 +1,557 @@
+// Claude Profiles user interface (Slint, Fluent style).
+import { Button, LineEdit, CheckBox, ListView, Palette } from "std-widgets.slint";
+
+export struct ProfileRow {
+    name: string,
+    folder: string,
+    status: string,
+    running: bool,
+    saved: bool,
+    // 0 = ok, 1 = warning, 2 = error
+    problem: int,
+    problem-tip: string,
+    folder-exists: bool,
+}
+
+export struct CheckLine {
+    header: bool,
+    // 0 = ok, 1 = warning, 2 = error
+    level: int,
+    text: string,
+}
+
+global Theme {
+    out property <color> green: #2ea043;
+    out property <color> orange: #d29922;
+    out property <color> red: #e5534b;
+    out property <color> gray: #8a8a8a;
+    out property <color> secondary: Palette.foreground.transparentize(40%);
+    out property <string> icon-font: "Segoe Fluent Icons";
+
+    public pure function level-color(level: int) -> color {
+        return level == 0 ? self.green : level == 1 ? self.orange : self.red;
+    }
+}
+
+// Square icon button with a tooltip (also when disabled).
+component IconButton {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> tip-above;
+    in property <bool> tip-left-aligned;
+    in property <color> glyph-color: Palette.foreground;
+    callback clicked;
+    property <bool> tip-open;
+
+    width: 36px;
+    height: 34px;
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    Rectangle {
+        border-radius: 4px;
+        background: !root.enabled ? transparent
+            : root.primary ? (touch.pressed ? Palette.accent-background.darker(15%) : touch.has-hover ? Palette.accent-background.brighter(8%) : Palette.accent-background)
+            : touch.pressed ? Palette.border : touch.has-hover ? Palette.control-background : transparent;
+    }
+
+    Text {
+        text: root.glyph;
+        font-family: Theme.icon-font;
+        font-size: 16px;
+        color: !root.enabled ? Theme.secondary.transparentize(50%) : root.primary ? Palette.accent-foreground : root.glyph-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            tip.close();
+            root.tip-open = false;
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        changed has-hover => {
+            if (!self.has-hover) {
+                tip.close();
+                root.tip-open = false;
+            }
+        }
+    }
+
+    Timer {
+        interval: 450ms;
+        running: touch.has-hover && !root.tip-open && root.tip != "";
+        triggered => {
+            root.tip-open = true;
+            tip.show();
+        }
+    }
+
+    tip := PopupWindow {
+        close-policy: no-auto-close;
+        x: root.tip-left-aligned ? 0px : root.width - self.width;
+        y: root.tip-above ? -self.height - 6px : root.height + 6px;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 4px;
+            HorizontalLayout {
+                padding: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Text {
+                    text: root.tip;
+                    font-size: 12px;
+                    color: Palette.foreground;
+                }
+            }
+        }
+    }
+}
+
+component MenuEntry {
+    in property <string> glyph;
+    in property <string> text;
+    callback clicked;
+    height: 34px;
+    min-width: 240px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: 4px;
+        background: ta.has-hover ? Palette.control-background : transparent;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 16px;
+        spacing: 12px;
+        Text {
+            text: root.glyph;
+            font-family: Theme.icon-font;
+            font-size: 14px;
+            width: 16px;
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <ProfileRow> data;
+    callback action();
+    callback switch();
+    callback stop();
+    callback folder();
+    callback problems();
+    callback menu(string);
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.alternate-background;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
+
+        VerticalLayout {
+            alignment: center;
+            padding-right: 10px;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: root.data.running ? Theme.green : Theme.gray;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.data.name;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+                color: Palette.foreground;
+            }
+            Text {
+                text: root.data.status + "  ·  " + root.data.folder;
+                font-size: 12px;
+                overflow: elide;
+                color: Theme.secondary;
+            }
+        }
+
+        if root.data.problem > 0: IconButton {
+            glyph: "\u{E7BA}";
+            tip: root.data.problem-tip;
+            glyph-color: Theme.level-color(root.data.problem);
+            clicked => { root.problems(); }
+        }
+
+        // Main action: filled when it starts or saves something, quiet when it only brings the window forward.
+        if !root.data.saved || !root.data.running: IconButton {
+            glyph: root.data.saved ? "\u{E768}" : "\u{E74E}";
+            tip: root.data.saved ? "Openen" : "Opslaan als profiel";
+            primary: true;
+            clicked => { root.action(); }
+        }
+        if root.data.saved && root.data.running: IconButton {
+            glyph: "\u{E8A7}";
+            tip: "Naar voren";
+            clicked => { root.action(); }
+        }
+
+        if root.data.saved: HorizontalLayout {
+            spacing: 4px;
+            IconButton {
+                glyph: "\u{E8AB}";
+                tip: "Wisselen naar dit profiel\n(sluit de andere profielen)";
+                clicked => { root.switch(); }
+            }
+            IconButton {
+                glyph: "\u{E711}";
+                tip: root.data.running ? "Sluiten" : "Sluiten (draait niet)";
+                enabled: root.data.running;
+                clicked => { root.stop(); }
+            }
+            IconButton {
+                glyph: "\u{E838}";
+                tip: "Map openen in Verkenner";
+                enabled: root.data.folder-exists;
+                clicked => { root.folder(); }
+            }
+            IconButton {
+                glyph: "\u{E712}";
+                tip: "Meer";
+                clicked => { menu-popup.show(); }
+            }
+        }
+    }
+
+    menu-popup := PopupWindow {
+        x: root.width - self.width - 8px;
+        y: root.height - 4px;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 6px;
+            VerticalLayout {
+                padding: 4px;
+                MenuEntry {
+                    glyph: "\u{E8AC}";
+                    text: "Hernoemen…";
+                    clicked => { root.menu("rename"); }
+                }
+                MenuEntry {
+                    glyph: "\u{E71B}";
+                    text: "Snelkoppeling op bureaublad";
+                    clicked => { root.menu("shortcut"); }
+                }
+                MenuEntry {
+                    glyph: "\u{E9D5}";
+                    text: "Controles bekijken";
+                    clicked => { root.menu("checks"); }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Palette.border;
+                }
+                MenuEntry {
+                    glyph: "\u{E74D}";
+                    text: "Verwijderen…";
+                    clicked => { root.menu("remove"); }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Claude Profiles";
+    icon: @image-url("app.png");
+    preferred-width: 760px;
+    preferred-height: 480px;
+    min-width: 600px;
+    min-height: 320px;
+
+    in property <[ProfileRow]> rows;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> autostart;
+    in property <int> errors;
+
+    callback action(int);
+    callback switch(int);
+    callback stop(int);
+    callback folder(int);
+    callback problems(int);
+    callback menu(int, string);
+    callback add();
+    callback check-all();
+    callback refresh();
+    callback toggle-autostart();
+    callback open-log();
+    callback info();
+
+    // Used for the README screenshots; normally the window follows the Windows light/dark setting.
+    public function set-dark(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 16px;
+        padding-bottom: 14px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            Text {
+                text: "Profielen";
+                font-size: 22px;
+                font-weight: 600;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.status;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.secondary;
+            }
+        }
+
+        if root.rows.length == 0: Text {
+            vertical-stretch: 1;
+            text: "Nog geen profielen. Voeg een account toe met de knop linksonder.";
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.secondary;
+        }
+
+        if root.rows.length > 0: ListView {
+            vertical-stretch: 1;
+            for row[i] in root.rows: VerticalLayout {
+                padding-bottom: 8px;
+                Card {
+                    data: row;
+                    action => { root.action(i); }
+                    switch => { root.switch(i); }
+                    stop => { root.stop(i); }
+                    folder => { root.folder(i); }
+                    problems => { root.problems(i); }
+                    menu(item) => { root.menu(i, item); }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Palette.border;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            IconButton {
+                glyph: "\u{E8FA}";
+                tip: "Account toevoegen";
+                primary: true;
+                tip-above: true;
+                tip-left-aligned: true;
+                clicked => { root.add(); }
+            }
+            IconButton {
+                glyph: "\u{E9D5}";
+                tip: "Alles controleren";
+                tip-above: true;
+                tip-left-aligned: true;
+                clicked => { root.check-all(); }
+            }
+            IconButton {
+                glyph: "\u{E72C}";
+                tip: "Vernieuwen";
+                tip-above: true;
+                tip-left-aligned: true;
+                clicked => { root.refresh(); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                glyph: "\u{E7E8}";
+                tip: root.autostart ? "Starten met Windows: aan\nClaude Profiles start verborgen in het systeemvak bij het aanmelden." : "Starten met Windows: uit";
+                glyph-color: root.autostart ? Palette.accent-background : Palette.foreground;
+                tip-above: true;
+                clicked => { root.toggle-autostart(); }
+            }
+            IconButton {
+                glyph: "\u{E8A5}";
+                tip: root.errors == 0 ? "Logboek openen\nFouten en acties van Claude Profiles." : "Logboek openen\n" + root.errors + " fout(en) sinds het starten van Claude Profiles.";
+                glyph-color: root.errors == 0 ? Palette.foreground : Theme.red;
+                tip-above: true;
+                clicked => { root.open-log(); }
+            }
+            IconButton {
+                glyph: "\u{E946}";
+                tip: "Over Claude Profiles";
+                tip-above: true;
+                clicked => { root.info(); }
+            }
+        }
+    }
+
+    // While something slow runs (closing Claude can take seconds), swallow clicks.
+    if root.busy: TouchArea {
+        mouse-cursor: wait;
+    }
+}
+
+// One dialog for messages, questions, a text prompt, a checkbox and check results.
+export component Dialog inherits Window {
+    icon: @image-url("app.png");
+    in property <string> heading;
+    title: root.heading;
+    in property <length> dialog-width: 420px;
+    min-width: root.dialog-width;
+    max-width: root.dialog-width;
+    always-on-top: true;
+
+    in property <string> message;
+    in property <bool> bold-message;
+    in property <bool> has-input;
+    in-out property <string> input;
+    in property <bool> has-check;
+    in property <string> check-text;
+    in property <bool> check-enabled: true;
+    in-out property <bool> checked;
+    in property <string> note;
+    in property <[CheckLine]> lines;
+    in property <string> ok-text: "OK";
+    in property <string> cancel-text;
+
+    callback ok();
+    callback cancel();
+
+    // Fixed size (no maximize button): exactly as high as the content.
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    body := VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 20px;
+        spacing: 12px;
+
+        if root.message != "": Text {
+            text: root.message;
+            wrap: word-wrap;
+            font-size: root.bold-message ? 15px : 14px;
+            font-weight: root.bold-message ? 600 : 400;
+            color: Palette.foreground;
+        }
+
+        if root.has-input: input := LineEdit {
+            text <=> root.input;
+            accepted => {
+                if (root.input != "") {
+                    root.ok();
+                }
+            }
+            init => {
+                self.focus();
+                self.select-all();
+            }
+        }
+
+        if root.has-check: CheckBox {
+            text: root.check-text;
+            enabled: root.check-enabled;
+            checked <=> root.checked;
+        }
+
+        if root.note != "": Text {
+            text: root.note;
+            wrap: word-wrap;
+            font-size: 12px;
+            color: Theme.secondary;
+        }
+
+        // Check lists are short (a few lines per profile), so they are shown in full without scrolling.
+        if root.lines.length > 0: VerticalLayout {
+            for line in root.lines: HorizontalLayout {
+                padding-top: line.header ? 8px : 2px;
+                padding-bottom: line.header ? 2px : 2px;
+                padding-left: line.header ? 0px : 4px;
+                spacing: 6px;
+                if !line.header: Text {
+                    width: 20px;
+                    text: line.level == 0 ? "\u{E73E}" : line.level == 1 ? "\u{E7BA}" : "\u{E711}";
+                    font-family: Theme.icon-font;
+                    font-size: 14px;
+                    vertical-alignment: top;
+                    color: Theme.level-color(line.level);
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line.text;
+                    wrap: word-wrap;
+                    font-size: line.header ? 15px : 13px;
+                    font-weight: line.header ? 600 : 400;
+                    color: Palette.foreground;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            padding-top: 8px;
+            Button {
+                text: root.ok-text;
+                primary: true;
+                enabled: !root.has-input || root.input != "";
+                min-width: 96px;
+                clicked => { root.ok(); }
+            }
+            if root.cancel-text != "": Button {
+                text: root.cancel-text;
+                min-width: 96px;
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+}

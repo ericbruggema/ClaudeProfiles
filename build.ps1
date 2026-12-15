@@ -1,19 +1,17 @@
-# Builds the self-contained exe and the installer.
-# Needs the .NET 10 (or newer) SDK and Inno Setup 6.
+# Builds the exe and the installer.
+# Needs Rust (stable, x86_64-pc-windows-msvc) and Inno Setup 6.
 #   .\build.ps1            -> publish\ClaudeProfiles.exe and dist\ClaudeProfiles-Setup-<versie>.exe
-param([string]$Version)
-
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-if (-not $Version) {
-    $Version = ([xml](Get-Content ClaudeProfiles.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-}
+# The version comes from Cargo.toml.
+$Version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 
-dotnet publish ClaudeProfiles.csproj -c Release -r win-x64 --self-contained `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-    -p:Version=$Version -o publish
-if ($LASTEXITCODE) { throw "dotnet publish failed" }
+cargo build --release
+if ($LASTEXITCODE) { throw "cargo build failed" }
+
+New-Item -ItemType Directory -Force publish | Out-Null
+Copy-Item target\release\ClaudeProfiles.exe publish\ClaudeProfiles.exe -Force
 
 $iscc = @(
     (Get-Command iscc -ErrorAction SilentlyContinue).Source,
