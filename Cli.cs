@@ -24,6 +24,7 @@ static partial class Cli
             Console.WriteLine();
         }
 
+        Log.Startup("opdracht: " + string.Join(' ', a));
         try
         {
             var config = ProfileStore.Load();
@@ -43,6 +44,10 @@ static partial class Cli
             switch (cmd)
             {
                 case "list": List(config); return 0;
+                case "log":
+                    Out(Log.TodayFile);
+                    Log.Open();
+                    return 0;
                 case "check": return CheckAll(config) ? 0 : 2;
                 case "open": return Open(config, Need(), closeOthers: false, force);
                 case "switch": return Open(config, Need(), closeOthers: true, force);
@@ -71,7 +76,7 @@ static partial class Cli
         }
         catch (Exception ex) when (ex is UserError or InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            Fail(ex.Message);
+            Fail(ex.Message, ex);
             return 1;
         }
     }
@@ -136,11 +141,11 @@ static partial class Cli
         if (hasConsole) Console.WriteLine(line);
     }
 
-    static void Fail(string message)
+    static void Fail(string message, Exception? ex = null)
     {
-        if (hasConsole) { Console.Error.WriteLine(message); return; }
+        if (hasConsole) { Log.Problem(message, ex); Console.Error.WriteLine(message); return; }
         Program.CreateApp();
-        Dialogs.Error(null, message);
+        Dialogs.Error(null, message, ex);
     }
 
     static void Usage()
@@ -155,6 +160,7 @@ static partial class Cli
               ClaudeProfiles add    <naam>             nieuw leeg profiel (inloggen bij eerste start)
               ClaudeProfiles save   <naam>             huidig standaardaccount opslaan
               ClaudeProfiles remove <naam> [--delete-data]
+              ClaudeProfiles log                       logboek openen (fouten en acties)
               ClaudeProfiles --tray                    verborgen starten in het systeemvak
             """;
         if (hasConsole) Console.WriteLine(text);

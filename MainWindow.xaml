@@ -100,6 +100,8 @@
 
                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE946;" Click="Info_Click"
                         ToolTip="Over Claude Profiles" />
+                <Button x:Name="LogButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8A5;"
+                        Click="Log_Click" ToolTip="Logboek openen" />
                 <ToggleButton x:Name="AutostartBox" DockPanel.Dock="Right" Width="36" Height="34" Padding="0"
                               FontFamily="{StaticResource Icons}" FontSize="16" Content="&#xE7E8;" Click="Autostart_Click"
                               ToolTipService.InitialShowDelay="300" />

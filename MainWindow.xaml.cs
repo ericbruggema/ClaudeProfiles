@@ -64,6 +64,9 @@ public partial class MainWindow : Window
     readonly DispatcherTimer statusClear = new() { Interval = TimeSpan.FromSeconds(5) };
 
     string? exe;
+    string? lastRefreshError;
+    /// <summary>Last logged check problems per profile, so a problem is logged when it appears, not on every refresh.</summary>
+    readonly Dictionary<Profile, string> loggedChecks = [];
     bool exeSearched, refreshing, refreshAgain, busy;
 
     /// <summary>Set by the tray icon when the program really exits; otherwise closing only hides the window.</summary>
@@ -77,6 +80,8 @@ public partial class MainWindow : Window
         this.config = config;
         List.ItemsSource = rows;
         ShowAutostart();
+        ShowLogState();
+        Log.ErrorLogged += () => Dispatcher.BeginInvoke(ShowLogState);
 
         timer.Tick += async (_, _) => { if (IsVisible && WindowState != WindowState.Minimized) await RefreshAsync(); };
         timer.Start();
@@ -134,13 +139,18 @@ public partial class MainWindow : Window
                     var checks = profiles.Select(p => ProfileChecks.Run(p, snapshot, e)).ToList();
                     return (running, e, checks);
                 });
+                if (foundExe != exe) Log.Info("Claude.exe: " + (foundExe ?? "niet gevonden"));
                 exe = foundExe;
                 Apply(profiles, running, checks);
+                lastRefreshError = null;
             } while (refreshAgain);
         }
         catch (Exception ex)
         {
             Flash("Status lezen mislukt: " + ex.Message);
+            // Refresh runs every few seconds: log a failure once, not every time.
+            if (ex.Message != lastRefreshError) Log.Error("Status lezen mislukt.", ex);
+            lastRefreshError = ex.Message;
         }
         finally { refreshing = false; }
     }
@@ -158,6 +168,7 @@ public partial class MainWindow : Window
             row.Running = Actions.IsRunning(p, running);
             row.FolderExists = Directory.Exists(row.Dir);
             row.Checks = checks[i];
+            LogCheckChanges(p, checks[i]);
             wanted.Add(row);
         }
         foreach (var inst in running.Where(r => config.FindByDir(r.DataDir) == null).DistinctBy(r => r.DataDir.ToLowerInvariant()))
@@ -172,6 +183,20 @@ public partial class MainWindow : Window
             rows.Clear();
             foreach (var r in wanted) rows.Add(r);
         }
+    }
+
+    void LogCheckChanges(Profile p, List<CheckResult> results)
+    {
+        var problems = string.Join(" | ", results.Where(r => r.Level != Level.Ok).Select(r => $"{r.Level}: {r.Message}"));
+        if (loggedChecks.TryGetValue(p, out var before) ? before == problems : problems.Length == 0)
+        {
+            loggedChecks[p] = problems;
+            return;
+        }
+        loggedChecks[p] = problems;
+        if (problems.Length == 0) Log.Info($"Controles '{p.Name}': weer in orde.");
+        else if (results.Any(r => r.Level == Level.Error)) Log.Error($"Controles '{p.Name}': {problems}");
+        else Log.Warn($"Controles '{p.Name}': {problems}");
     }
 
     /// <summary>Runs slow work (stopping Claude can take seconds) off the UI thread with a status message.</summary>
@@ -190,7 +215,7 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is UserError or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             StatusText.Text = "";
-            Dialogs.Error(Owner_, ex.Message);
+            Dialogs.Error(Owner_, ex.Message, ex);
             return false;
         }
         finally
@@ -206,7 +231,7 @@ public partial class MainWindow : Window
         try { action(); return true; }
         catch (Exception ex) when (ex is UserError or IOException or UnauthorizedAccessException)
         {
-            Dialogs.Error(Owner_, ex.Message);
+            Dialogs.Error(Owner_, ex.Message, ex);
             return false;
         }
     }
@@ -322,7 +347,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Dialogs.Error(Owner_, "Snelkoppeling maken mislukt: " + ex.Message);
+            Dialogs.Error(Owner_, "Snelkoppeling maken mislukt: " + ex.Message, ex);
         }
     }
 
@@ -400,15 +425,31 @@ public partial class MainWindow : Window
         var v = typeof(MainWindow).Assembly.GetName().Version;
         if (Dialogs.Confirm(Owner_, "Over Claude Profiles",
                 $"Claude Profiles {v?.ToString(3)}\n\nWerk met meerdere accounts in Claude Desktop.\n\n" +
-                $"Claude: {exe ?? "niet gevonden"}\nInstellingen: {ProfileStore.FilePath}\n\n{RepoUrl}",
+                $"Claude: {exe ?? "niet gevonden"}\nInstellingen: {ProfileStore.FilePath}\nLogboek: {Log.Folder}\n\n{RepoUrl}",
                 "GitHub openen", "Sluiten"))
             Process.Start(new ProcessStartInfo(RepoUrl) { UseShellExecute = true });
+    }
+
+    void Log_Click(object sender, RoutedEventArgs e)
+    {
+        try { Log.Open(); }
+        catch (Exception ex) { Dialogs.Error(Owner_, "Logboek openen mislukt: " + ex.Message, ex); }
+    }
+
+    /// <summary>The log button turns red once an error was logged during this run.</summary>
+    void ShowLogState()
+    {
+        int n = Log.ErrorCount;
+        if (n > 0) LogButton.Foreground = Dialogs.Red;
+        LogButton.ToolTip = n == 0
+            ? "Logboek openen\nFouten en acties van Claude Profiles."
+            : $"Logboek openen\n{n} fout(en) sinds het starten van Claude Profiles.";
     }
 
     void Autostart_Click(object sender, RoutedEventArgs e)
     {
         try { Autostart.Enabled = AutostartBox.IsChecked == true; }
-        catch (Exception ex) { Dialogs.Error(Owner_, "Instellen mislukt: " + ex.Message); }
+        catch (Exception ex) { Dialogs.Error(Owner_, "Starten met Windows instellen mislukt: " + ex.Message, ex); }
         ShowAutostart();
     }
 

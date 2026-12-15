@@ -72,7 +72,12 @@ public static class Dialogs
         s.Show();
     }
 
-    public static void Error(Window? owner, string message) => Info(owner, "Claude Profiles", message);
+    /// <summary>Shows an error and writes it (with the exception details, if any) to the log.</summary>
+    public static void Error(Window? owner, string message, Exception? ex = null)
+    {
+        Log.Problem(message, ex);
+        Info(owner, "Claude Profiles", message);
+    }
 
     public static bool Confirm(Window? owner, string title, string message, string yes = "Ja", string no = "Nee")
     {

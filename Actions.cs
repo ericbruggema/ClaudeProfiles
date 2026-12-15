@@ -32,6 +32,7 @@ public static class Actions
         var profile = new Profile { Name = name, DataDir = Paths.ToStored(dir) };
         config.Profiles.Add(profile);
         ProfileStore.Save(config);
+        Log.Info($"Profiel '{name}' toegevoegd: {Paths.Pretty(dir)}");
         return profile;
     }
 
@@ -50,13 +51,16 @@ public static class Actions
             : new Profile { Name = name, DataDir = Paths.ToStored(dir) };
         config.Profiles.Add(profile);
         ProfileStore.Save(config);
+        Log.Info($"Profiel '{name}' opgeslagen: {(profile.IsDefault ? "standaardaccount" : Paths.Pretty(dir))}");
         return profile;
     }
 
     public static void Rename(Config config, Profile profile, string newName)
     {
+        var old = profile.Name;
         profile.Name = CleanName(config, newName, profile);
         ProfileStore.Save(config);
+        Log.Info($"Profiel '{old}' hernoemd naar '{profile.Name}'.");
     }
 
     public static bool IsDefaultFolder(Profile p) => p.IsDefault || ClaudeApp.IsDefaultLocation(p.FullDataDir);
@@ -68,12 +72,15 @@ public static class Actions
             throw new UserError($"'{profile.Name}' draait nog. Sluit het eerst.");
         config.Profiles.Remove(profile);
         ProfileStore.Save(config);
+        Log.Info($"Profiel '{profile.Name}' verwijderd.");
     }
 
     public static void DeleteData(Profile profile)
     {
         if (IsDefaultFolder(profile)) throw new UserError("De standaardmap van Claude wordt nooit verwijderd.");
-        if (Directory.Exists(profile.FullDataDir)) Directory.Delete(profile.FullDataDir, recursive: true);
+        if (!Directory.Exists(profile.FullDataDir)) return;
+        Directory.Delete(profile.FullDataDir, recursive: true);
+        Log.Info($"Gegevensmap van '{profile.Name}' verwijderd: {Paths.Pretty(profile.FullDataDir)}");
     }
 
     /// <summary>Starts (or focuses) the profile. With closeOthers, all other Claude instances are closed first.</summary>
@@ -81,7 +88,11 @@ public static class Actions
     {
         if (closeOthers)
             foreach (var r in ClaudeApp.GetRunning().Where(r => !Paths.Same(r.DataDir, profile.FullDataDir)))
+            {
+                Log.Info($"Wisselen: Claude sluiten (pid {r.Pid}, {Paths.Pretty(r.DataDir)}).");
                 ClaudeApp.Stop(r);
+            }
+        Log.Info($"Starten: '{profile.Name}' ({(profile.IsDefault ? "standaardaccount, " : "")}{Paths.Pretty(profile.FullDataDir)}) met {exe}");
         // The default profile starts without --user-data-dir, so Claude itself picks (and may move) its folder.
         ClaudeApp.Start(exe, profile.IsDefault ? null : profile.FullDataDir);
     }
@@ -91,6 +102,7 @@ public static class Actions
     {
         var instances = ClaudeApp.GetRunning().Where(r => Paths.Same(r.DataDir, profile.FullDataDir)).ToList();
         instances.ForEach(ClaudeApp.Stop);
+        if (instances.Count > 0) Log.Info($"'{profile.Name}' gesloten.");
         return instances.Count > 0;
     }
 
@@ -110,6 +122,7 @@ public static class Actions
         link.Description = $"Claude openen met profiel {profile.Name}";
         link.IconLocation = (claudeExe ?? self) + ",0";
         link.Save();
+        Log.Info($"Snelkoppeling gemaakt voor '{profile.Name}': {path}");
         return path;
     }
 }
@@ -132,6 +145,7 @@ public static class Autostart
             using var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Key);
             if (value) k.SetValue(Name, $"\"{Environment.ProcessPath}\" --tray");
             else k.DeleteValue(Name, throwOnMissingValue: false);
+            Log.Info("Starten met Windows: " + (value ? "aan" : "uit"));
         }
     }
 }

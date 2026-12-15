@@ -89,8 +89,18 @@ ClaudeProfiles check
 ClaudeProfiles add    <naam>
 ClaudeProfiles save   <naam>
 ClaudeProfiles remove <naam> [--delete-data]
+ClaudeProfiles log
 ClaudeProfiles --tray
 ```
+
+## Logboek
+
+Fouten en belangrijke acties (starten, wisselen, sluiten, verplaatste mappen, gevonden problemen) worden bijgehouden in
+`%APPDATA%\ClaudeProfiles\logs\ClaudeProfiles-<datum>.log`. Er komt één bestand per dag; bestanden ouder dan 14 dagen worden verwijderd.
+
+- Open het logboek met de documentknop in de onderbalk, via **Logboek openen** in het systeemvakmenu, of met `ClaudeProfiles log`.
+- De knop wordt rood zodra er een fout is gelogd.
+- Bij een fout staat de technische uitleg (stack trace) in het logboek. Stuur die mee als je een probleem meldt.
 
 ## Instellingen
 

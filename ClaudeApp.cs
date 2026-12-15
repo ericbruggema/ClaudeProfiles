@@ -11,6 +11,7 @@ public static partial class ClaudeApp
 
     const string MovedMarker = ".user-data-left.";
     static (string Dir, long Ticks)? cachedDefault;
+    static string? lastLoggedDefault;
 
     /// <summary>
     /// The data folder Claude Desktop uses when started normally (no --user-data-dir).
@@ -39,6 +40,11 @@ public static partial class ClaudeApp
         best ??= DefaultCandidates().Select(MovedTo).FirstOrDefault(m => m != null)
               ?? Paths.Normalize(Path.Combine(Paths.AppData, "Claude"));
 
+        if (lastLoggedDefault == null || !Paths.Same(lastLoggedDefault, best))
+        {
+            Log.Info((lastLoggedDefault == null ? "Standaardmap van Claude: " : $"Standaardmap van Claude is verplaatst: {Paths.Pretty(lastLoggedDefault)} -> ") + Paths.Pretty(best));
+            lastLoggedDefault = best;
+        }
         cachedDefault = (best, now);
         return best;
     }
@@ -199,7 +205,11 @@ public static partial class ClaudeApp
         {
             using var p = Process.GetProcessById(instance.Pid);
             p.CloseMainWindow();
-            if (!p.WaitForExit(5000)) p.Kill(entireProcessTree: true);
+            if (!p.WaitForExit(5000))
+            {
+                Log.Warn($"Claude (pid {instance.Pid}) sloot niet binnen 5 seconden; wordt geforceerd gestopt.");
+                p.Kill(entireProcessTree: true);
+            }
             p.WaitForExit(5000);
         }
         catch (ArgumentException) { /* already gone */ }
@@ -222,6 +232,10 @@ public static partial class ClaudeApp
             p.WaitForExit(15000);
             return output;
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            Log.Warn("PowerShell uitvoeren mislukt (zoeken naar de Store-versie van Claude).", ex);
+            return null;
+        }
     }
 }

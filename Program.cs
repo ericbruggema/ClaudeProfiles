@@ -15,6 +15,7 @@ public static class Program
     {
         bool startHidden = args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
         var rest = args.Where(a => !a.Equals("--tray", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Log.InstallCrashHandlers();
         if (rest.Length > 0) return Cli.Run(rest);
 
         // One window at a time: a second start just brings the first one to the front.
@@ -27,12 +28,13 @@ public static class Program
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
 
         var app = CreateApp();
+        Log.Startup(startHidden ? "systeemvak" : "venster");
 
         Config config;
         try { config = ProfileStore.Load(); }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
         {
-            Dialogs.Error(null, ex.Message);
+            Dialogs.Error(null, ex.Message, ex);
             return 1;
         }
         if (!ProfileStore.Exists) FirstRun(config);
@@ -45,16 +47,29 @@ public static class Program
             (_, _) => app.Dispatcher.BeginInvoke(window.ShowAndActivate), null, Timeout.Infinite, executeOnlyOnce: false);
 
         if (!startHidden) window.Show();
-        return app.Run();
+        int code = app.Run();
+        Log.Info("Afgesloten.");
+        return code;
     }
 
     /// <summary>WPF application with the Fluent theme, following Windows light/dark mode.</summary>
-    public static Application CreateApp() =>
-        Application.Current ?? new Application
+    public static Application CreateApp()
+    {
+        if (Application.Current is { } current) return current;
+        var app = new Application
         {
             ThemeMode = ThemeMode.System,
             ShutdownMode = ShutdownMode.OnExplicitShutdown,
         };
+        // An unexpected error in the window: log it, tell the user, and keep running.
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            Dialogs.Error(null, "Er ging iets onverwachts mis: " + e.Exception.Message +
+                "\n\nDe details staan in het logboek.", e.Exception);
+        };
+        return app;
+    }
 
     /// <summary>First start: save the account Claude currently uses as the first profile.</summary>
     static void FirstRun(Config config)
@@ -65,5 +80,6 @@ public static class Program
         if (name.Contains('"')) name = name.Replace("\"", "");
         config.Profiles.Add(new Profile { Name = name, IsDefault = true });
         ProfileStore.Save(config);
+        Log.Info($"Eerste start: standaardaccount opgeslagen als '{name}'.");
     }
 }

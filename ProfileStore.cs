@@ -55,7 +55,7 @@ public static class ProfileStore
         }
         catch (JsonException ex)
         {
-            throw new InvalidOperationException($"{FilePath} is not valid JSON: {ex.Message}");
+            throw new InvalidOperationException($"{FilePath} is geen geldige JSON: {ex.Message}", ex);
         }
     }
 
@@ -75,12 +75,14 @@ public static class ProfileStore
 
             if (ClaudeApp.IsDefaultLocation(dir) && !config.Profiles.Any(o => o.IsDefault))
             {
+                Log.Info($"Profiel '{p.Name}' omgezet naar standaardaccount (was {p.DataDir}).");
                 p.IsDefault = true;
                 p.DataDir = "";
                 changed = true;
             }
             else if (ClaudeApp.MovedTo(dir) is { } moved)
             {
+                Log.Info($"Profiel '{p.Name}': Claude heeft de map verplaatst, {p.DataDir} -> {Paths.ToStored(moved)}.");
                 p.DataDir = Paths.ToStored(moved);
                 changed = true;
             }
