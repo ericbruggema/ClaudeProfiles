@@ -3,6 +3,21 @@
 use std::path::{Path, PathBuf};
 
 /// %APPDATA% (Roaming).
+/// Claude Profiles' own folder (profiles.json, logs): %APPDATA%\ClaudeProfiles.
+/// For testing, CLAUDE_PROFILES_HOME points it elsewhere; that test copy then also runs apart from the
+/// normal one (see `instance_suffix`), so testing never stops or changes the copy that is in use.
+pub fn own_dir() -> PathBuf {
+    match std::env::var_os("CLAUDE_PROFILES_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => app_data().join("ClaudeProfiles"),
+    }
+}
+
+/// Added to the names of the single-instance lock and windows: empty normally, ".Test" for a test copy.
+pub fn instance_suffix() -> &'static str {
+    if std::env::var_os("CLAUDE_PROFILES_HOME").is_some_and(|d| !d.is_empty()) { ".Test" } else { "" }
+}
+
 pub fn app_data() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(std::env::var("APPDATA").unwrap_or_default()))
 }

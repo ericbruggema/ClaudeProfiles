@@ -9,6 +9,7 @@ mod claude;
 mod cli;
 mod log;
 mod paths;
+mod session;
 mod shell;
 mod store;
 mod tray;
@@ -42,5 +43,7 @@ fn main() {
         }
     };
 
-    std::process::exit(ui::run(instance, start_hidden, demo));
+    let code = ui::run(instance, start_hidden, demo);
+    session::end(if code == 0 { "via Afsluiten" } else { "na een fout" });
+    std::process::exit(code);
 }

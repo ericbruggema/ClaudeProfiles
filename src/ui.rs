@@ -83,6 +83,8 @@ pub fn run(instance: Option<&'static shell::SingleInstance>, start_hidden: bool,
     };
     if demo.is_none() {
         log::startup(if start_hidden { "systeemvak" } else { "venster" });
+        crate::session::start();
+        crate::session::test_crash_if_requested();
     }
 
     let config = if demo.is_some() {
@@ -163,6 +165,7 @@ pub fn run(instance: Option<&'static shell::SingleInstance>, start_hidden: bool,
     let mut tick = 0u32;
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         tick += 1;
+        crate::session::heartbeat();
         let shown = with(|a| a.shown);
         if (shown && tick % 3 == 0) || tick % 10 == 0 {
             refresh(false);
@@ -178,7 +181,6 @@ pub fn run(instance: Option<&'static shell::SingleInstance>, start_hidden: bool,
 
     let r = slint::run_event_loop_until_quit();
     drop(timer);
-    log::info("Afgesloten.");
     if let Err(e) = r {
         log::error(format!("Fout in de gebeurtenislus: {e}"));
         return 1;
@@ -236,12 +238,56 @@ fn show_and_activate() {
         (a.window.clone_strong(), first)
     });
     let _ = w.show();
+    apply_forced_theme(&w);
     if first {
         center_on_screen(w.window());
     }
     bring_to_front(w.window());
     w.set_autostart(autostart::enabled());
     refresh(false);
+}
+
+thread_local! {
+    /// Demo mode only: light or dark regardless of the Windows setting (for the README screenshots).
+    static FORCED_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes the title bar match a forced (demo) theme. Normally Windows and Slint both follow the system setting.
+fn apply_forced_theme<C: slint::ComponentHandle + 'static>(component: &C) {
+    let Some(dark) = FORCED_DARK.with(|f| f.get()) else { return };
+    // The native window is created a moment after show(), so retry until it exists.
+    let weak = component.as_weak();
+    let tries = Rc::new(std::cell::Cell::new(0));
+    let timer = Rc::new(slint::Timer::default());
+    let t = timer.clone();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || {
+        tries.set(tries.get() + 1);
+        let done = weak.upgrade().is_none_or(|c| {
+            let ok = set_title_bar_theme(c.window(), dark);
+            if ok {
+                c.window().request_redraw();
+            }
+            ok
+        });
+        if done || tries.get() > 40 {
+            t.stop();
+        }
+    });
+    std::mem::forget(timer);
+}
+
+fn set_title_bar_theme(window: &slint::Window, dark: bool) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // Straight to Windows (DWM): winit's own set_theme undoes a dark title bar again on Windows 11.
+    window.with_winit_window(|w| {
+        if let Ok(h) = w.window_handle() {
+            if let RawWindowHandle::Win32(h) = h.as_raw() {
+                shell::set_dark_title_bar(h.hwnd.get(), dark);
+            }
+        }
+    })
+    .is_some()
 }
 
 /// The first time the window opens, put it in the middle of the screen it is on.
@@ -768,7 +814,8 @@ fn info() {
             paths::pretty(store::file_path()),
             paths::pretty(log::folder())
         ),
-        ok: "GitHub openen".into(),
+        note: "★ Vind je Claude Profiles handig? Geef het project een ster op GitHub; zo vinden anderen het ook.".into(),
+        ok: "★ Ster geven op GitHub".into(),
         cancel: Some("Sluiten".into()),
         ..Default::default()
     };
@@ -859,7 +906,11 @@ fn show_dialog(spec: DialogSpec, on_result: impl FnOnce(DialogResult) + 'static)
         slint::CloseRequestResponse::HideWindow
     });
 
+    if let Some(dark) = FORCED_DARK.with(|f| f.get()) {
+        d.invoke_set_dark(dark);
+    }
     let _ = d.show();
+    apply_forced_theme(&d);
     {
         use slint::winit_030::WinitWindowAccessor;
         use slint::winit_030::winit::window::WindowButtons;
@@ -951,8 +1002,6 @@ fn demo_rows(mode: &str) {
         a.window.set_autostart(true);
         a.window.set_errors(0);
         a.window.invoke_set_dark(mode == "dark");
-        use slint::winit_030::WinitWindowAccessor;
-        use slint::winit_030::winit::window::Theme;
-        a.window.window().with_winit_window(|w| w.set_theme(Some(if mode == "dark" { Theme::Dark } else { Theme::Light })));
     });
+    FORCED_DARK.with(|f| f.set(Some(mode == "dark")));
 }

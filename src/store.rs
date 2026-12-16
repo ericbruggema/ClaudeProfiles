@@ -49,7 +49,7 @@ impl Config {
 }
 
 pub fn file_path() -> PathBuf {
-    paths::app_data().join("ClaudeProfiles").join("profiles.json")
+    paths::own_dir().join("profiles.json")
 }
 
 pub fn exists() -> bool {

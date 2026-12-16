@@ -47,6 +47,16 @@ pub fn confirm_box(title: &str, text: &str) -> bool {
     message_box(title, text, MB_YESNO | MB_ICONWARNING) == IDYES
 }
 
+/// Dark or light title bar for a window (Windows 10 20H1 and newer).
+pub fn set_dark_title_bar(hwnd: isize, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let value: i32 = dark.into();
+    // SAFETY: plain Win32 call with a pointer to a local BOOL.
+    unsafe {
+        DwmSetWindowAttribute(hwnd as _, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const value).cast(), 4);
+    }
+}
+
 /// True when there is somewhere to print to: output redirected to a file or pipe, or the console of the
 /// shell that started us (the exe is a GUI program, so it has no console of its own).
 pub fn attach_console() -> bool {
@@ -63,8 +73,13 @@ pub fn attach_console() -> bool {
 // ---------------------------------------------------------------- single instance
 
 /// Same names as the C# versions, so the installer (AppMutex) and older copies see each other.
-const MUTEX_NAME: &str = r"Local\ClaudeProfiles.Gui";
-const SHOW_EVENT_NAME: &str = r"Local\ClaudeProfiles.Show";
+// The installer's AppMutex uses the same name: keep them in step.
+fn mutex_name() -> String {
+    format!(r"Local\ClaudeProfiles.Gui{}", crate::paths::instance_suffix())
+}
+fn show_event_name() -> String {
+    format!(r"Local\ClaudeProfiles.Show{}", crate::paths::instance_suffix())
+}
 
 pub struct SingleInstance {
     mutex: HANDLE,
@@ -78,12 +93,12 @@ unsafe impl Sync for SingleInstance {}
 impl SingleInstance {
     /// None when another window is already running; that one is then asked to show itself.
     pub fn acquire() -> Option<SingleInstance> {
-        let name = wide(MUTEX_NAME);
+        let name = wide(&mutex_name());
         // SAFETY: plain Win32 calls with NUL-terminated names.
         unsafe {
             let mutex = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
             if mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
-                let ev_name = wide(SHOW_EVENT_NAME);
+                let ev_name = wide(&show_event_name());
                 let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
                 if !ev.is_null() {
                     SetEvent(ev);
@@ -94,7 +109,7 @@ impl SingleInstance {
                 }
                 return None;
             }
-            let ev_name = wide(SHOW_EVENT_NAME);
+            let ev_name = wide(&show_event_name());
             let event = CreateEventW(std::ptr::null(), 0, 0, ev_name.as_ptr());
             Some(SingleInstance { mutex, event })
         }

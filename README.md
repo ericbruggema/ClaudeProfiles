@@ -101,6 +101,11 @@ Fouten en belangrijke acties (starten, wisselen, sluiten, verplaatste mappen, ge
 - Open het logboek met de documentknop in de onderbalk, via **Logboek openen** in het systeemvakmenu, of met `ClaudeProfiles log`.
 - De knop wordt rood zodra er een fout is gelogd.
 - Bij een fout staat de technische uitleg (stack trace) in het logboek. Stuur die mee als je een probleem meldt.
+- Het logboek zegt ook altijd waarom Claude Profiles stopte:
+  - **Afsluiten** via het menu, of Windows dat afsluit of waarbij je je afmeldt: een gewone regel.
+  - **Crash**: een foutregel met de foutcode en waar het gebeurde. Bij een fout in het venster zie je ook een melding,
+    en stopt het programma netjes in plaats van vast te lopen.
+  - **Geforceerd beëindigd** (Taakbeheer, taskkill) of stil gecrasht: bij de volgende start een waarschuwing met het tijdstip.
 
 ## Instellingen
 
@@ -141,3 +146,7 @@ Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.ex
 
 Schermafbeeldingen voor deze README maak je met verzonnen profielen: start het programma met de omgevingsvariabele
 `CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark`. Je eigen gegevens worden dan niet gelezen of gewijzigd.
+
+Testen zonder je eigen kopie te storen: met `CLAUDE_PROFILES_HOME=<map>` gebruikt het programma die map voor
+`profiles.json` en het logboek, en draait het los van de gewone Claude Profiles. `CLAUDE_PROFILES_TEST_CRASH=native`
+of `=panic` laat het 3 seconden na de start expres crashen, om de foutafhandeling te controleren.

@@ -19,7 +19,7 @@ static DISABLED: AtomicBool = AtomicBool::new(false);
 static ON_ERROR: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
 pub fn folder() -> PathBuf {
-    paths::app_data().join("ClaudeProfiles").join("logs")
+    paths::own_dir().join("logs")
 }
 
 pub fn today_file() -> PathBuf {
@@ -57,6 +57,11 @@ pub fn error_with(msg: impl AsRef<str>, details: Option<&str>) {
             f();
         }
     }
+}
+
+/// A native crash: written straight to the file, without notifying the window (the process is going down).
+pub fn crash(msg: &str, details: Option<&str>) {
+    write("ERROR", msg, details);
 }
 
 /// Stops writing (demo mode for screenshots).
@@ -113,12 +118,32 @@ fn cleanup() {
 }
 
 /// Logs panics (crashes) with a backtrace, then lets the default handling continue.
+///
+/// A panic on the main (window) thread cannot be recovered from: unwinding through the window system
+/// leaves the program hung, with no window or tray icon but still holding the single-instance lock, so
+/// starting it again does nothing. So it tells the user, and the process ends. Panics on worker threads
+/// are caught where the work runs, and the program keeps going.
 pub fn install_panic_hook() {
+    let main_thread = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        error_with(format!("Onverwachte fout: {info}"), Some(&bt));
+        let on_main = std::thread::current().id() == main_thread;
+        if on_main {
+            // Not error_with: that would notify the window, which is the thing that just failed.
+            crash(&format!("Onverwachte fout in het venster, programma stopt: {info}"), Some(&bt));
+        } else {
+            error_with(format!("Onverwachte fout: {info}"), Some(&bt));
+        }
         previous(info);
+        if on_main {
+            crate::shell::error_box(&format!(
+                "Claude Profiles is gestopt door een onverwachte fout:\n\n{}\n\nDe details staan in het logboek:\n{}\n\nStart Claude Profiles opnieuw om verder te gaan.",
+                info.payload_as_str().unwrap_or("onbekende fout"),
+                today_file().display()
+            ));
+            std::process::exit(101);
+        }
     }));
 }
 
@@ -170,7 +195,7 @@ impl LocalTime {
     fn date(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
-    fn timestamp(&self) -> String {
+    pub fn timestamp(&self) -> String {
         format!("{} {:02}:{:02}:{:02}.{:03}", self.date(), self.hour, self.minute, self.second, self.millis)
     }
 }
