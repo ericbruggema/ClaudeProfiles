@@ -1,5 +1,6 @@
 //! Log file, one per day: %APPDATA%\ClaudeProfiles\logs\ClaudeProfiles-yyyy-MM-dd.log.
-//! Logging never fails the program; files older than 14 days are removed.
+//! Logging never fails the program. Old logs are cleaned up at the start and each new day: files older
+//! than 14 days go, and the oldest go first when the folder grows past 20 MB.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -10,10 +11,12 @@ use std::time::{Duration, SystemTime};
 
 use crate::paths;
 
-const KEEP_DAYS: u64 = 14;
+pub const KEEP_DAYS: u64 = 14;
+const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 
 static GATE: Mutex<()> = Mutex::new(());
-static CLEANED: AtomicBool = AtomicBool::new(false);
+/// The day of the last cleanup; the program can run for weeks in the tray, so it cleans up again each day.
+static CLEANED_ON: Mutex<String> = Mutex::new(String::new());
 static ERRORS: AtomicUsize = AtomicUsize::new(0);
 static DISABLED: AtomicBool = AtomicBool::new(false);
 static ON_ERROR: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
@@ -98,22 +101,56 @@ fn write(level: &str, msg: &str, details: Option<&str>) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    if !CLEANED.swap(true, Ordering::Relaxed) {
-        cleanup();
+    let day = now.date();
+    if let Ok(mut last) = CLEANED_ON.lock() {
+        if *last != day {
+            *last = day;
+            cleanup();
+        }
     }
 }
 
 fn cleanup() {
     let Ok(entries) = fs::read_dir(folder()) else { return };
+    let today = today_file();
     let limit = SystemTime::now() - Duration::from_secs(KEEP_DAYS * 24 * 3600);
-    for e in entries.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if !(name.starts_with("ClaudeProfiles-") && name.ends_with(".log")) {
+    // Our own log files, oldest name (= oldest day) first.
+    let mut logs: Vec<(PathBuf, u64, SystemTime)> = entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with("ClaudeProfiles-") && name.ends_with(".log")
+        })
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((e.path(), m.len(), m.modified().ok()?))
+        })
+        .collect();
+    logs.sort();
+
+    let mut total: u64 = logs.iter().map(|l| l.1).sum();
+    let (mut removed, mut freed) = (0, 0);
+    for (path, len, modified) in &logs {
+        if *path == today {
             continue;
         }
-        if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < limit) {
-            let _ = fs::remove_file(e.path());
+        if *modified < limit || total > MAX_TOTAL_BYTES {
+            if fs::remove_file(path).is_ok() {
+                total -= len;
+                removed += 1;
+                freed += len;
+            }
         }
+    }
+    if removed > 0 {
+        // Straight to the file: `write` holds the lock that called us.
+        let line = format!(
+            "{} [INFO ] [{}] Logboek opgeruimd: {removed} oud(e) bestand(en) verwijderd ({} kB).\n",
+            local_now().timestamp(),
+            std::process::id(),
+            freed / 1024
+        );
+        let _ = OpenOptions::new().create(true).append(true).open(today).and_then(|mut f| f.write_all(line.as_bytes()));
     }
 }
 

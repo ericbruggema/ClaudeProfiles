@@ -17,6 +17,7 @@ pub enum Command {
     Switch(usize),
     ToggleAutostart,
     OpenLog,
+    Update,
     Exit,
 }
 
@@ -30,6 +31,7 @@ impl Tray {
                 "show" => Command::Show,
                 "autostart" => Command::ToggleAutostart,
                 "log" => Command::OpenLog,
+                "update" => Command::Update,
                 "exit" => Command::Exit,
                 _ => match id.strip_prefix("profile:").and_then(|n| n.parse().ok()) {
                     Some(i) => Command::Switch(i),
@@ -56,9 +58,9 @@ impl Tray {
         }
     }
 
-    /// Rebuilds the menu when the profiles, their state, autostart or the error count changed.
-    pub fn update(&mut self, profiles: &[(String, bool)], autostart: bool, errors: usize) {
-        let key = format!("{profiles:?}|{autostart}|{errors}");
+    /// Rebuilds the menu when the profiles, their state, autostart, the error count or the update notice changed.
+    pub fn update(&mut self, profiles: &[(String, bool)], autostart: bool, errors: usize, newer: Option<&str>) {
+        let key = format!("{profiles:?}|{autostart}|{errors}|{newer:?}");
         if key == self.key {
             return;
         }
@@ -74,6 +76,9 @@ impl Tray {
         }
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&MenuItem::with_id("show", "Venster openen", true, None));
+        if let Some(v) = newer {
+            let _ = menu.append(&MenuItem::with_id("update", format!("Bijwerken naar {v}…"), true, None));
+        }
         let _ = menu.append(&CheckMenuItem::with_id("autostart", "Starten met Windows", true, autostart, None));
         let log_text = if errors > 0 { format!("Logboek openen ({errors} fout(en))") } else { "Logboek openen".into() };
         let _ = menu.append(&MenuItem::with_id("log", log_text, true, None));

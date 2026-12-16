@@ -1,6 +1,6 @@
 [package]
 name = "claude-profiles"
-version = "3.0.1"
+version = "3.1.0"
 edition = "2024"
 description = "Werk met meerdere accounts in Claude Desktop op Windows"
 repository = "https://github.com/ericbruggema/ClaudeProfiles"
@@ -19,6 +19,7 @@ mslnk = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
+ureq = "3"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

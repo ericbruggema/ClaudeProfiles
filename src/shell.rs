@@ -82,7 +82,7 @@ fn show_event_name() -> String {
 }
 
 pub struct SingleInstance {
-    mutex: HANDLE,
+    mutex: std::sync::atomic::AtomicPtr<std::ffi::c_void>,
     event: HANDLE,
 }
 
@@ -111,7 +111,7 @@ impl SingleInstance {
             }
             let ev_name = wide(&show_event_name());
             let event = CreateEventW(std::ptr::null(), 0, 0, ev_name.as_ptr());
-            Some(SingleInstance { mutex, event })
+            Some(SingleInstance { mutex: std::sync::atomic::AtomicPtr::new(mutex), event })
         }
     }
 
@@ -127,12 +127,25 @@ impl SingleInstance {
     }
 }
 
+impl SingleInstance {
+    /// Lets go of the lock early (before an update), so the setup sees that the window is gone.
+    pub fn release(&self) {
+        let m = self.mutex.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::SeqCst);
+        if !m.is_null() {
+            // SAFETY: a handle we created, closed once (swapped out above).
+            unsafe {
+                CloseHandle(m);
+            }
+        }
+    }
+}
+
 impl Drop for SingleInstance {
     fn drop(&mut self) {
-        // SAFETY: handles we created.
+        self.release();
+        // SAFETY: a handle we created.
         unsafe {
             CloseHandle(self.event);
-            CloseHandle(self.mutex);
         }
     }
 }

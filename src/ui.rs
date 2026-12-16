@@ -16,9 +16,11 @@ use crate::checks::{self, CheckResult, Level};
 use crate::claude::{self, Instance};
 use crate::store::{self, Config, Profile};
 use crate::tray::{self, Tray};
-use crate::{CheckLine, Dialog, MainWindow, ProfileRow, log, paths, shell};
+use crate::{CheckLine, Dialog, MainWindow, ProfileRow, log, paths, shell, update};
 
-const REPO_URL: &str = "https://github.com/ericbruggema/ClaudeProfiles";
+use crate::REPO_URL;
+
+const UPDATE_INTERVAL_SECS: u32 = 12 * 3600;
 
 /// One card: a saved profile, or a running instance that is not saved yet.
 #[derive(Clone)]
@@ -47,6 +49,11 @@ struct App {
     ever_shown: bool,
     status_generation: u64,
     demo: bool,
+    /// Newer release on GitHub (None: up to date or not checked yet).
+    update: Option<update::Release>,
+    /// Version the user said "Later" to: no banner for it until the next start.
+    update_dismissed: Option<String>,
+    update_logged: Option<String>,
 }
 
 thread_local! {
@@ -125,6 +132,9 @@ pub fn run(instance: Option<&'static shell::SingleInstance>, start_hidden: bool,
             ever_shown: false,
             status_generation: 0,
             demo: demo.is_some(),
+            update: None,
+            update_dismissed: None,
+            update_logged: None,
         })
     });
 
@@ -169,6 +179,10 @@ pub fn run(instance: Option<&'static shell::SingleInstance>, start_hidden: bool,
         let shown = with(|a| a.shown);
         if (shown && tick % 3 == 0) || tick % 10 == 0 {
             refresh(false);
+        }
+        // Updates: shortly after the start, then twice a day.
+        if tick % UPDATE_INTERVAL_SECS == 15 {
+            check_for_update(false);
         }
     });
 
@@ -228,6 +242,13 @@ fn connect(w: &MainWindow) {
     w.on_toggle_autostart(toggle_autostart);
     w.on_open_log(open_log);
     w.on_info(info);
+    w.on_update_now(update_now);
+    w.on_update_later(|| {
+        with(|a| {
+            a.update_dismissed = a.update.as_ref().map(|r| r.version.clone());
+            a.window.set_update_version(SharedString::new());
+        });
+    });
 }
 
 fn show_and_activate() {
@@ -321,19 +342,25 @@ fn tray_command(cmd: tray::Command) {
         }
         tray::Command::ToggleAutostart => toggle_autostart(),
         tray::Command::OpenLog => open_log(),
-        tray::Command::Exit => {
-            DIALOGS.with(|d| {
-                for (_, dlg) in d.borrow_mut().drain(..) {
-                    let _ = dlg.hide();
-                }
-            });
-            with(|a| {
-                let _ = a.window.hide();
-                a.tray = None;
-            });
-            let _ = slint::quit_event_loop();
+        tray::Command::Update => {
+            show_and_activate();
+            update_now();
         }
+        tray::Command::Exit => quit(),
     }
+}
+
+fn quit() {
+    DIALOGS.with(|d| {
+        for (_, dlg) in d.borrow_mut().drain(..) {
+            let _ = dlg.hide();
+        }
+    });
+    with(|a| {
+        let _ = a.window.hide();
+        a.tray = None;
+    });
+    let _ = slint::quit_event_loop();
 }
 
 fn first_run_prompt() {
@@ -501,8 +528,9 @@ fn update_tray() {
             .map(|(i, p)| (p.name.clone(), app.rows.iter().any(|r| r.profile == Some(i) && r.running)))
             .collect();
         let auto = autostart::enabled();
+        let newer = app.update.as_ref().map(|r| r.version.clone());
         if let Some(t) = app.tray.as_mut() {
-            t.update(&profiles, auto, log::error_count());
+            t.update(&profiles, auto, log::error_count(), newer.as_deref());
         }
     });
 }
@@ -808,11 +836,16 @@ fn info() {
     let spec = DialogSpec {
         title: "Over Claude Profiles".into(),
         message: format!(
-            "Claude Profiles {}\n\nWerk met meerdere accounts in Claude Desktop.\n\nClaude: {}\nInstellingen: {}\nLogboek: {}\n\n{REPO_URL}",
+            "Claude Profiles {}{}\n\nWerk met meerdere accounts in Claude Desktop.\n\nClaude: {}\nInstellingen: {}\nLogboek: {} (bewaard: {} dagen)\n\n{REPO_URL}",
             env!("CARGO_PKG_VERSION"),
+            match with(|a| a.update.as_ref().map(|r| r.version.clone())) {
+                Some(v) => format!(" · versie {v} is beschikbaar (knop Bijwerken in het hoofdvenster)"),
+                None => String::new(),
+            },
             exe.as_deref().map(paths::pretty).unwrap_or_else(|| "niet gevonden".into()),
             paths::pretty(store::file_path()),
-            paths::pretty(log::folder())
+            paths::pretty(log::folder()),
+            log::KEEP_DAYS
         ),
         note: "★ Vind je Claude Profiles handig? Geef het project een ster op GitHub; zo vinden anderen het ook.".into(),
         ok: "★ Ster geven op GitHub".into(),
@@ -824,6 +857,92 @@ fn info() {
             let _ = shell::open(REPO_URL);
         }
     });
+}
+
+// ================================================================ updates
+
+/// Asks GitHub for a newer version. Quiet when nothing is found or GitHub cannot be reached (offline is normal).
+fn check_for_update(manual: bool) {
+    background(update::check, move |r| match r.unwrap_or_else(|p| Err(p.message)) {
+        Ok(Some(release)) => {
+            with(|a| {
+                if a.update_logged.as_deref() != Some(&release.version) {
+                    log::info(format!("Nieuwe versie {} beschikbaar (deze: {}).", release.version, update::current_version()));
+                    a.update_logged = Some(release.version.clone());
+                }
+                if a.update_dismissed.as_deref() != Some(&release.version) {
+                    a.window.set_update_version(release.version.clone().into());
+                }
+                a.update = Some(release);
+            });
+            update_tray();
+        }
+        Ok(None) => {
+            with(|a| {
+                a.update = None;
+                a.window.set_update_version(SharedString::new());
+            });
+            update_tray();
+            if manual {
+                flash("Je hebt de nieuwste versie.");
+            }
+        }
+        Err(e) => {
+            log::warn(&e);
+            if manual {
+                show_problem(Problem::user(e));
+            }
+        }
+    });
+}
+
+/// Shows what is new, then downloads the setup and closes; `main` runs the setup, which starts us again.
+fn update_now() {
+    let Some(release) = with(|a| a.update.clone()) else { return };
+    let message = format!(
+        "Claude Profiles {} → {}\n\n{}\n\nDe update wordt gedownload en geïnstalleerd. Claude Profiles sluit even en start daarna vanzelf opnieuw. Claude zelf blijft gewoon draaien, je profielen en instellingen blijven behouden.",
+        update::current_version(),
+        release.version,
+        release_notes(&release.notes)
+    );
+    let spec = DialogSpec {
+        title: format!("Bijwerken naar {}", release.version),
+        message,
+        ok: "Bijwerken".into(),
+        cancel: Some("Annuleren".into()),
+        width: Some(560.0),
+        ..Default::default()
+    };
+    show_dialog(spec, move |r| {
+        if !r.ok {
+            return;
+        }
+        log::info(format!("Bijwerken naar {} gevraagd.", release.version));
+        let rel = release.clone();
+        busy(
+            format!("Versie {} downloaden…", release.version),
+            move || update::download(&rel).map_err(|e| Problem::error(e.clone(), e)),
+            |setup| {
+                update::set_pending(setup);
+                quit();
+            },
+        );
+    });
+}
+
+/// Release notes from GitHub as plain text: without Markdown marks and the "how to install" part.
+fn release_notes(md: &str) -> String {
+    let lines: Vec<String> = md
+        .lines()
+        .map(|l| l.replace("**", "").replace('`', ""))
+        .filter(|l| !l.trim_start().starts_with("Installeren:"))
+        .map(|l| match l.strip_prefix("- ") {
+            Some(rest) => format!("•  {rest}"),
+            None => l,
+        })
+        .collect();
+    let text = lines.join("\n").trim().to_string();
+    if text.is_empty() { "Zie GitHub voor de wijzigingen.".into() } else { text }
 }
 
 // ================================================================ dialogs
@@ -981,6 +1100,7 @@ fn show_checks(title: &str, groups: Vec<(String, Vec<CheckResult>)>) {
 
 /// Fills the window with made-up profiles, so screenshots never show real accounts or folders.
 fn demo_rows(mode: &str) {
+    let dark = mode.starts_with("dark");
     let ad = paths::app_data();
     let rows = vec![
         RowMeta { profile: Some(0), name: "Werk".into(), dir: paths::normalize(ad.join("Claude")), running: true, checks: vec![] },
@@ -1001,7 +1121,11 @@ fn demo_rows(mode: &str) {
         a.window.set_status("'Werk' gestart.".into());
         a.window.set_autostart(true);
         a.window.set_errors(0);
-        a.window.invoke_set_dark(mode == "dark");
+        a.window.invoke_set_dark(dark);
+        // CLAUDE_PROFILES_DEMO=light,update shows the update notice.
+        if mode.contains("update") {
+            a.window.set_update_version("3.2.0".into());
+        }
     });
-    FORCED_DARK.with(|f| f.set(Some(mode == "dark")));
+    FORCED_DARK.with(|f| f.set(Some(dark)));
 }

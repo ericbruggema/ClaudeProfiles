@@ -24,7 +24,21 @@ Download `ClaudeProfiles-Setup-<versie>.exe` bij [Releases](https://github.com/e
 - **Starten met Windows** staat standaard aan (verborgen in het systeemvak). Je kunt het in de installer uitzetten, of later met het vinkje in het programma.
 - Verwijderen gaat via *Instellingen → Apps*. Dan wordt ook de autostart verwijderd. Je profielen en Claude-gegevens blijven staan.
 
-Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en starten (één bestand van ongeveer 12 MB, er hoeft niets anders geïnstalleerd te worden).
+Liever zonder installer? Je kunt ook alleen `ClaudeProfiles.exe` downloaden en starten (één bestand van ongeveer 14 MB, er hoeft niets anders geïnstalleerd te worden).
+
+## Updates
+
+Claude Profiles kijkt kort na het starten en daarna twee keer per dag of er op GitHub een nieuwere versie staat.
+Is die er, dan zie je een melding bovenin het venster en staat **Bijwerken naar …** in het systeemvakmenu.
+
+![Melding dat er een nieuwe versie is](docs/screenshot-update.png)
+
+- **Bijwerken** laat eerst zien wat er nieuw is. Daarna wordt de installer gedownload en op de achtergrond uitgevoerd.
+  Claude Profiles sluit even en start daarna vanzelf opnieuw. Claude zelf blijft draaien, en je profielen,
+  instellingen en de keuze voor **Starten met Windows** blijven behouden.
+- **Later** verbergt de melding tot de volgende start.
+- Er wordt niets over jou of je accounts verstuurd: het is een gewone vraag aan GitHub naar de nieuwste release.
+  Zonder internet gebeurt er niets (alleen een regel in het logboek).
 
 ## Gebruik
 
@@ -96,7 +110,11 @@ ClaudeProfiles --tray
 ## Logboek
 
 Fouten en belangrijke acties (starten, wisselen, sluiten, verplaatste mappen, gevonden problemen) worden bijgehouden in
-`%APPDATA%\ClaudeProfiles\logs\ClaudeProfiles-<datum>.log`. Er komt één bestand per dag; bestanden ouder dan 14 dagen worden verwijderd.
+`%APPDATA%\ClaudeProfiles\logs\ClaudeProfiles-<datum>.log`. Er komt één bestand per dag.
+
+Het logboek ruimt zichzelf op, bij het starten en daarna elke dag (ook als het programma wekenlang in het systeemvak draait):
+bestanden ouder dan 14 dagen worden verwijderd, en wordt de map groter dan 20 MB, dan gaan de oudste eerst weg.
+Het opruimen zelf staat ook in het logboek.
 
 - Open het logboek met de documentknop in de onderbalk, via **Logboek openen** in het systeemvakmenu, of met `ClaudeProfiles log`.
 - De knop wordt rood zodra er een fout is gelogd.
@@ -141,12 +159,16 @@ Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.ex
 | `src/checks.rs` | Controles per profiel |
 | `src/actions.rs` | Toevoegen, hernoemen, verwijderen, snelkoppeling, starten met Windows |
 | `src/cli.rs` | Opdrachtregel |
-| `src/log.rs` | Logboek |
+| `src/log.rs` | Logboek en opruimen |
+| `src/update.rs` | Zoeken naar updates, downloaden en installeren |
 | `installer/ClaudeProfiles.iss` | Installer (Inno Setup) |
 
 Schermafbeeldingen voor deze README maak je met verzonnen profielen: start het programma met de omgevingsvariabele
-`CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark`. Je eigen gegevens worden dan niet gelezen of gewijzigd.
+`CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark` (met `,update` erachter staat ook de updatemelding in beeld).
+Je eigen gegevens worden dan niet gelezen of gewijzigd.
 
 Testen zonder je eigen kopie te storen: met `CLAUDE_PROFILES_HOME=<map>` gebruikt het programma die map voor
 `profiles.json` en het logboek, en draait het los van de gewone Claude Profiles. `CLAUDE_PROFILES_TEST_CRASH=native`
 of `=panic` laat het 3 seconden na de start expres crashen, om de foutafhandeling te controleren.
+`CLAUDE_PROFILES_TEST_VERSION=3.0.0` laat het programma doen alsof het die versie is, om de updatemelding te testen.
+Een testkopie (met `CLAUDE_PROFILES_HOME`) downloadt de update wel, maar installeert hem nooit.

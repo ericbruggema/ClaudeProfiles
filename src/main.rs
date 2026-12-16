@@ -14,6 +14,9 @@ mod shell;
 mod store;
 mod tray;
 mod ui;
+mod update;
+
+pub const REPO_URL: &str = "https://github.com/ericbruggema/ClaudeProfiles";
 
 slint::include_modules!();
 
@@ -44,6 +47,19 @@ fn main() {
     };
 
     let code = ui::run(instance, start_hidden, demo);
-    session::end(if code == 0 { "via Afsluiten" } else { "na een fout" });
+    match update::take_pending() {
+        Some(setup) => {
+            session::end("voor een update");
+            // The setup refuses to run while this program holds its lock (AppMutex), so let go of it first.
+            if let Some(i) = instance {
+                i.release();
+            }
+            if let Err(e) = update::run_setup(&setup) {
+                log::error(&e);
+                shell::error_box(&e);
+            }
+        }
+        None => session::end(if code == 0 { "via Afsluiten" } else { "na een fout" }),
+    }
     std::process::exit(code);
 }

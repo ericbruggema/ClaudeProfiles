@@ -310,6 +310,8 @@ export component MainWindow inherits Window {
     in property <bool> busy;
     in property <bool> autostart;
     in property <int> errors;
+    // Newer version on GitHub, or empty.
+    in property <string> update-version;
 
     callback action(int);
     callback switch(int);
@@ -323,6 +325,8 @@ export component MainWindow inherits Window {
     callback toggle-autostart();
     callback open-log();
     callback info();
+    callback update-now();
+    callback update-later();
 
     // Used for the README screenshots; normally the window follows the Windows light/dark setting.
     public function set-dark(dark: bool) {
@@ -351,6 +355,43 @@ export component MainWindow inherits Window {
                 vertical-alignment: center;
                 overflow: elide;
                 color: Theme.secondary;
+            }
+        }
+
+        if root.update-version != "": Rectangle {
+            border-radius: 6px;
+            background: Palette.accent-background.transparentize(85%);
+            border-width: 1px;
+            border-color: Palette.accent-background.transparentize(50%);
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 10px;
+                Text {
+                    text: "\u{E896}";
+                    font-family: Theme.icon-font;
+                    font-size: 16px;
+                    color: Palette.accent-background;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Nieuwe versie " + root.update-version + " beschikbaar.";
+                    vertical-alignment: center;
+                    overflow: elide;
+                    color: Palette.foreground;
+                }
+                Button {
+                    text: "Bijwerken";
+                    primary: true;
+                    clicked => { root.update-now(); }
+                }
+                Button {
+                    text: "Later";
+                    clicked => { root.update-later(); }
+                }
             }
         }
 
