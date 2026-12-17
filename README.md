@@ -72,6 +72,8 @@ De gegevens van Claude zelf (login, gesprekken) staan daar los van.
 
 Handig als je C-schijf vol raakt: verplaats de projecten naar een andere schijf of je NAS.
 
+![Werkmap verplaatsen](docs/screenshot-verplaatsen.png)
+
 1. Kies **⋯ Meer → Werkmap verplaatsen…** en de nieuwe plek. Is die map leeg, dan wordt hij de werkmap;
    anders komt er een submap met dezelfde naam in.
 2. Je ziet wat er gebeurt, hoe groot het is en of er genoeg ruimte is. Kies of de **bouwbestanden** mee moeten
@@ -91,6 +93,8 @@ Gaat er iets mis of druk je op Stoppen tijdens het kopiëren, dan wordt de kopie
 > **NAS of netwerkmap?** Dat kan, maar: bouwen en git zijn daar trager, en als de NAS uit staat of slaapt kan Claude niet
 > bij je projecten. Cowork (de virtuele machine van Claude) kan een netwerkmap mogelijk niet gebruiken.
 > Een tweede schijf of USB-schijf werkt het best; een NAS is ideaal voor back-ups.
+
+![Voortgang tijdens het verplaatsen](docs/screenshot-voortgang.png)
 
 ### Back-up maken en terugzetten
 
