@@ -36,6 +36,9 @@ pub struct Config {
     /// Optional: full path to Claude.exe. Leave empty to auto-detect.
     pub claude_exe: Option<String>,
     pub profiles: Vec<Profile>,
+    /// Folder of the last backup, suggested for the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_dir: Option<String>,
 }
 
 impl Config {

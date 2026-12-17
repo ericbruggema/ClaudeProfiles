@@ -1,5 +1,5 @@
 // Claude Profiles user interface (Slint, Fluent style).
-import { Button, LineEdit, CheckBox, ListView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ListView, Palette, ProgressIndicator } from "std-widgets.slint";
 
 export struct ProfileRow {
     name: string,
@@ -11,6 +11,14 @@ export struct ProfileRow {
     problem: int,
     problem-tip: string,
     folder-exists: bool,
+}
+
+// A choice in a dialog: a checkbox with an explanation below it.
+export struct OptionLine {
+    text: string,
+    detail: string,
+    checked: bool,
+    enabled: bool,
 }
 
 export struct CheckLine {
@@ -288,6 +296,30 @@ component Card inherits Rectangle {
                     background: Palette.border;
                 }
                 MenuEntry {
+                    glyph: "\u{E8DE}";
+                    text: "Werkmap verplaatsen…";
+                    clicked => { root.menu("move"); }
+                }
+                MenuEntry {
+                    glyph: "\u{E792}";
+                    text: "Back-up maken…";
+                    clicked => { root.menu("backup"); }
+                }
+                MenuEntry {
+                    glyph: "\u{E81C}";
+                    text: "Back-up terugzetten…";
+                    clicked => { root.menu("restore"); }
+                }
+                MenuEntry {
+                    glyph: "\u{EA99}";
+                    text: "Ruimte vrijmaken…";
+                    clicked => { root.menu("cleanup"); }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Palette.border;
+                }
+                MenuEntry {
                     glyph: "\u{E74D}";
                     text: "Verwijderen…";
                     clicked => { root.menu("remove"); }
@@ -506,9 +538,12 @@ export component Dialog inherits Window {
     in property <[CheckLine]> lines;
     in property <string> ok-text: "OK";
     in property <string> cancel-text;
+    in property <[OptionLine]> options;
+    in-out property <bool> ok-enabled: true;
 
     callback ok();
     callback cancel();
+    callback option-toggled(int, bool);
 
     // Fixed size (no maximize button): exactly as high as the content.
     min-height: body.preferred-height;
@@ -546,6 +581,25 @@ export component Dialog inherits Window {
             text: root.check-text;
             enabled: root.check-enabled;
             checked <=> root.checked;
+        }
+
+        for opt[i] in root.options: VerticalLayout {
+            spacing: 0px;
+            CheckBox {
+                text: opt.text;
+                checked: opt.checked;
+                enabled: opt.enabled;
+                toggled => { root.option-toggled(i, self.checked); }
+            }
+            if opt.detail != "": HorizontalLayout {
+                padding-left: 28px;
+                Text {
+                    text: opt.detail;
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: Theme.secondary;
+                }
+            }
         }
 
         if root.note != "": Text {
@@ -588,7 +642,7 @@ export component Dialog inherits Window {
             Button {
                 text: root.ok-text;
                 primary: true;
-                enabled: !root.has-input || root.input != "";
+                enabled: root.ok-enabled && (!root.has-input || root.input != "");
                 min-width: 96px;
                 clicked => { root.ok(); }
             }
@@ -596,6 +650,61 @@ export component Dialog inherits Window {
                 text: root.cancel-text;
                 min-width: 96px;
                 clicked => { root.cancel(); }
+            }
+        }
+    }
+}
+
+// Shown while long work runs (moving, backups): what happens, how far, and a Stop button.
+export component ProgressDialog inherits Window {
+    icon: @image-url("app.png");
+    public function set-dark(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    in property <string> heading;
+    title: root.heading;
+    min-width: 480px;
+    max-width: 480px;
+    always-on-top: true;
+    in property <string> text: "Bezig…";
+    in property <string> detail;
+    // 0..1, or below 0 when unknown.
+    in property <float> progress: -1;
+    in property <bool> stopping;
+    callback stop();
+
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    body := VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 20px;
+        spacing: 10px;
+        Text {
+            text: root.stopping ? "Stoppen…" : root.text;
+            font-size: 14px;
+            color: Palette.foreground;
+        }
+        ProgressIndicator {
+            indeterminate: root.progress < 0;
+            progress: max(root.progress, 0);
+        }
+        Text {
+            text: root.detail;
+            font-size: 12px;
+            overflow: elide;
+            color: Theme.secondary;
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 6px;
+            Button {
+                text: "Stoppen";
+                enabled: !root.stopping;
+                min-width: 96px;
+                clicked => { root.stop(); }
             }
         }
     }

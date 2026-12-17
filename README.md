@@ -49,7 +49,8 @@ Is die er, dan zie je een melding bovenin het venster en staat **Bijwerken naar 
   - ⇄ **Wisselen**: sluit eerst de andere profielen en opent dan dit profiel
   - ✕ **Sluiten**: sluit Claude voor dit profiel
   - 📁 **Map openen** in Verkenner
-  - **⋯ Meer**: hernoemen, snelkoppeling op het bureaublad, controles bekijken, verwijderen (optioneel met de gegevensmap)
+  - **⋯ Meer**: hernoemen, snelkoppeling op het bureaublad, controles bekijken, **werkmap verplaatsen**, **back-up maken**,
+    **back-up terugzetten**, **ruimte vrijmaken**, verwijderen (optioneel met de gegevensmap). Zie [Werkmap, back-ups en ruimte](#werkmap-back-ups-en-ruimte).
 - **Onderbalk:**
   - **Account toevoegen**: maakt `%APPDATA%\Claude-<naam>` en opent Claude meteen, zodat je kunt inloggen
   - **Alles controleren** en **Vernieuwen**
@@ -60,6 +61,59 @@ Is die er, dan zie je een melding bovenin het venster en staat **Bijwerken naar 
   - rechtsklik op het pictogram om te wisselen (het actieve profiel heeft een vinkje)
   - kies **Afsluiten** in dat menu om het programma echt te stoppen
 - **Starten met Windows:** start het programma verborgen in het systeemvak.
+
+## Werkmap, back-ups en ruimte
+
+De **werkmap** is de map waarin Claude (Cowork, Claude Code) je projecten maakt, bijvoorbeeld
+`C:\Users\<jij>\Desktop\Claude-Werk`. Je stelt hem in Claude in; Claude Profiles leest hem per profiel uit.
+De gegevens van Claude zelf (login, gesprekken) staan daar los van.
+
+### Werkmap verplaatsen
+
+Handig als je C-schijf vol raakt: verplaats de projecten naar een andere schijf of je NAS.
+
+1. Kies **⋯ Meer → Werkmap verplaatsen…** en de nieuwe plek. Is die map leeg, dan wordt hij de werkmap;
+   anders komt er een submap met dezelfde naam in.
+2. Je ziet wat er gebeurt, hoe groot het is en of er genoeg ruimte is. Kies of de **bouwbestanden** mee moeten
+   (`target`, `node_modules`, `build`, `.gradle`, `bin`/`obj` …; vaak verreweg het grootste deel). Zonder gaat het veel sneller;
+   ze worden bij de volgende build opnieuw gemaakt.
+3. Claude voor dat profiel sluit. Alles wordt gekopieerd (met voortgang en een knop **Stoppen**) en daarna gecontroleerd.
+4. Pas dan worden de verwijzingen in Claude aangepast, zodat alles blijft werken:
+   - de werkmap, vertrouwde en vastgezette mappen in de instellingen van Claude;
+   - de lijst met sessies en de git-controlepunten;
+   - de geschiedenis en het geheugen van Claude Code (`%USERPROFILE%\.claude\projects`) en `.claude.json`;
+   - git-worktrees (met `git worktree repair`).
+   Van elk aangepast bestand blijft een kopie in `%APPDATA%\ClaudeProfiles\backups`.
+5. Als laatste wordt de oude map verwijderd (als je dat aangevinkt hebt).
+
+Gaat er iets mis of druk je op Stoppen tijdens het kopiëren, dan wordt de kopie weggehaald en is er niets veranderd.
+
+> **NAS of netwerkmap?** Dat kan, maar: bouwen en git zijn daar trager, en als de NAS uit staat of slaapt kan Claude niet
+> bij je projecten. Cowork (de virtuele machine van Claude) kan een netwerkmap mogelijk niet gebruiken.
+> Een tweede schijf of USB-schijf werkt het best; een NAS is ideaal voor back-ups.
+
+### Back-up maken en terugzetten
+
+**⋯ Meer → Back-up maken…** maakt één zip-bestand, bijvoorbeeld op je NAS: `Claude-<profiel>-<datum>.zip`. Je kiest wat erin gaat:
+
+- **Claude-gegevens**: login, instellingen en gesprekken. Zonder caches en zonder de virtuele machine (die downloadt Claude
+  zelf opnieuw). Claude wordt daarvoor even gesloten en daarna weer gestart.
+- **Werkmap**: je projecten, met of zonder bouwbestanden.
+
+**⋯ Meer → Back-up terugzetten…** zet zo'n zip terug in het profiel. De huidige Claude-gegevens worden niet weggegooid
+maar hernoemd naar `<map>.voor-herstel-<datum>`; verwijder die zelf als alles goed werkt. In de werkmap worden bestanden
+met dezelfde naam overschreven; andere bestanden blijven staan. Zet je een back-up terug in een nieuw, leeg profiel
+(eerst **Account toevoegen**), dan heb je een kopie van het oude profiel. Let op: de teruggezette instellingen wijzen
+dan naar dezelfde werkmap als het oude profiel; stel in Claude een andere in als je dat niet wilt. De werkmap zelf wordt
+alleen teruggezet in de werkmap van het gekozen profiel (of met `--from` op de opdrachtregel).
+
+### Ruimte vrijmaken
+
+**⋯ Meer → Ruimte vrijmaken…** laat zien hoeveel je kunt winnen en verwijdert wat je aanvinkt:
+
+- **Caches van Claude**: maakt Claude zelf opnieuw aan; login en gesprekken blijven.
+- **Bouwbestanden in de werkmap**: worden definitief verwijderd en bij de volgende build opnieuw gemaakt
+  (`node_modules` met `npm install`). Staat standaard uit.
 
 ## Standaardaccount en Claude-updates
 
@@ -104,8 +158,15 @@ ClaudeProfiles add    <naam>
 ClaudeProfiles save   <naam>
 ClaudeProfiles remove <naam> [--delete-data]
 ClaudeProfiles log
+ClaudeProfiles workdir <naam>
+ClaudeProfiles move-workdir <naam> <nieuwe plek> [--from <map>] [--with-build-output] [--keep-old] --yes
+ClaudeProfiles backup  <naam> <map> [--data-only | --workdir-only] [--with-build-output]
+ClaudeProfiles restore <naam> <zip> [--data-only | --workdir-only] [--from <werkmap>] --yes
+ClaudeProfiles cleanup <naam> [--build-output] --yes
 ClaudeProfiles --tray
 ```
+
+Zonder `--yes` laten `move-workdir`, `restore` en `cleanup` alleen zien wat ze zouden doen.
 
 ## Logboek
 
@@ -161,10 +222,13 @@ Dit maakt `publish\ClaudeProfiles.exe` en `dist\ClaudeProfiles-Setup-<versie>.ex
 | `src/cli.rs` | Opdrachtregel |
 | `src/log.rs` | Logboek en opruimen |
 | `src/update.rs` | Zoeken naar updates, downloaden en installeren |
+| `src/workspace.rs` | Werkmap vinden en verplaatsen, verwijzingen in Claude bijwerken |
+| `src/backup.rs` | Back-up maken en terugzetten, ruimte vrijmaken |
+| `src/files.rs` | Bestanden tellen, bouwbestanden herkennen, kopiëren met voortgang |
 | `installer/ClaudeProfiles.iss` | Installer (Inno Setup) |
 
 Schermafbeeldingen voor deze README maak je met verzonnen profielen: start het programma met de omgevingsvariabele
-`CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark` (met `,update` erachter staat ook de updatemelding in beeld).
+`CLAUDE_PROFILES_DEMO=light` of `CLAUDE_PROFILES_DEMO=dark` (met `,update`, `,move` of `,progress` erachter staat ook de updatemelding, het verplaatsvenster of het voortgangsvenster in beeld).
 Je eigen gegevens worden dan niet gelezen of gewijzigd.
 
 Testen zonder je eigen kopie te storen: met `CLAUDE_PROFILES_HOME=<map>` gebruikt het programma die map voor
@@ -172,3 +236,5 @@ Testen zonder je eigen kopie te storen: met `CLAUDE_PROFILES_HOME=<map>` gebruik
 of `=panic` laat het 3 seconden na de start expres crashen, om de foutafhandeling te controleren.
 `CLAUDE_PROFILES_TEST_VERSION=3.0.0` laat het programma doen alsof het die versie is, om de updatemelding te testen.
 Een testkopie (met `CLAUDE_PROFILES_HOME`) downloadt de update wel, maar installeert hem nooit.
+Zet bij het testen van **werkmap verplaatsen** ook `CLAUDE_CONFIG_DIR=<map>`, zodat de geschiedenis van je echte
+Claude Code (`%USERPROFILE%\.claude`) niet wordt aangeraakt.

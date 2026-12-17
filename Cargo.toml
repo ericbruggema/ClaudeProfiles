@@ -1,6 +1,6 @@
 [package]
 name = "claude-profiles"
-version = "3.1.0"
+version = "3.2.0"
 edition = "2024"
 description = "Werk met meerdere accounts in Claude Desktop op Windows"
 repository = "https://github.com/ericbruggema/ClaudeProfiles"
@@ -29,11 +29,14 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_Security",
     "Win32_System_Console",
+    "Win32_Storage_FileSystem",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+rfd = "0.18.0"
 
 [build-dependencies]
 slint-build = "1.19"

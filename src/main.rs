@@ -4,9 +4,11 @@
 #![windows_subsystem = "windows"]
 
 mod actions;
+mod backup;
 mod checks;
 mod claude;
 mod cli;
+mod files;
 mod log;
 mod paths;
 mod session;
@@ -15,6 +17,7 @@ mod store;
 mod tray;
 mod ui;
 mod update;
+mod workspace;
 
 pub const REPO_URL: &str = "https://github.com/ericbruggema/ClaudeProfiles";
 

@@ -9,14 +9,18 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::actions::{self, Problem, Res, autostart};
 use crate::checks::{self, CheckResult, Level};
 use crate::claude::{self, Instance};
 use crate::store::{self, Config, Profile};
 use crate::tray::{self, Tray};
-use crate::{CheckLine, Dialog, MainWindow, ProfileRow, log, paths, shell, update};
+use crate::files::{self, Job};
+use crate::{CheckLine, Dialog, MainWindow, OptionLine, ProfileRow, ProgressDialog, backup, log, paths, shell, update, workspace};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::REPO_URL;
 
@@ -61,6 +65,8 @@ thread_local! {
     /// Open dialogs (kept alive here), with an id to find them back.
     static DIALOGS: RefCell<Vec<(u64, Dialog)>> = const { RefCell::new(Vec::new()) };
     static NEXT_DIALOG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The progress window of the long job that is running, if any.
+    static PROGRESS: RefCell<Option<ProgressDialog>> = const { RefCell::new(None) };
 }
 
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> R {
@@ -230,6 +236,10 @@ fn connect(w: &MainWindow) {
             "shortcut" => shortcut(p),
             "checks" => show_row_checks(i as usize),
             "remove" => remove(p),
+            "move" => move_workfolder(p),
+            "backup" => backup_profile(p),
+            "restore" => restore_profile(p),
+            "cleanup" => cleanup_profile(p),
             _ => {}
         }
     });
@@ -859,6 +869,538 @@ fn info() {
     });
 }
 
+// ================================================================ long jobs (moving, backups)
+
+/// Runs long file work with a progress window and a Stop button. `done` runs on the UI thread.
+fn run_job<T: Send + 'static>(title: &str, work: impl FnOnce(&Job) -> Res<T> + Send + 'static, done: impl FnOnce(T) + Send + 'static) {
+    if with(|a| a.busy) {
+        return;
+    }
+    let d = match ProgressDialog::new() {
+        Ok(d) => d,
+        Err(e) => return show_problem(Problem::error(format!("Venster maken mislukt: {e}"), e)),
+    };
+    d.set_heading(title.into());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = {
+        let (cancel, w) = (cancel.clone(), d.as_weak());
+        move || {
+            cancel.store(true, Ordering::Relaxed);
+            if let Some(d) = w.upgrade() {
+                d.set_stopping(true);
+            }
+        }
+    };
+    let s = stop.clone();
+    d.on_stop(move || s());
+    d.window().on_close_requested(move || {
+        stop();
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    if let Some(dark) = FORCED_DARK.with(|f| f.get()) {
+        d.invoke_set_dark(dark);
+    }
+    let _ = d.show();
+    apply_forced_theme(&d);
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::window::WindowButtons;
+        d.window().with_winit_window(|w| {
+            w.set_resizable(false);
+            w.set_enabled_buttons(WindowButtons::CLOSE);
+        });
+    }
+    bring_to_front(d.window());
+    PROGRESS.with(|p| *p.borrow_mut() = Some(d));
+    with(|a| {
+        a.busy = true;
+        a.window.set_busy(true);
+    });
+
+    background(
+        move || {
+            let job = Job::new(cancel, |s: files::Status| {
+                let _ = slint::invoke_from_event_loop(move || {
+                    PROGRESS.with(|p| {
+                        if let Some(d) = p.borrow().as_ref() {
+                            d.set_text(s.text.into());
+                            d.set_detail(s.detail.into());
+                            d.set_progress(s.fraction.unwrap_or(-1.0));
+                        }
+                    })
+                });
+            });
+            work(&job)
+        },
+        move |r| {
+            PROGRESS.with(|p| {
+                if let Some(d) = p.borrow_mut().take() {
+                    let _ = d.hide();
+                }
+            });
+            with(|a| {
+                a.busy = false;
+                a.window.set_busy(false);
+            });
+            match r.and_then(|x| x) {
+                Ok(v) => done(v),
+                Err(p) if p.user && p.message == "Gestopt." => flash("Gestopt; er is niets veranderd."),
+                Err(p) => show_problem(p),
+            }
+            refresh(false);
+        },
+    );
+}
+
+/// Windows' own folder picker (on a worker thread, so the window keeps drawing).
+fn pick_folder(title: &str, start: Option<String>, then: impl FnOnce(PathBuf) + Send + 'static) {
+    let title = title.to_string();
+    background(
+        move || {
+            let mut d = rfd::FileDialog::new().set_title(&title);
+            if let Some(s) = start.filter(|s| Path::new(s).is_dir()) {
+                d = d.set_directory(s);
+            }
+            d.pick_folder()
+        },
+        move |r| {
+            if let Ok(Some(p)) = r {
+                then(p);
+            }
+        },
+    );
+}
+
+fn pick_zip(title: &str, start: Option<String>, then: impl FnOnce(PathBuf) + Send + 'static) {
+    let title = title.to_string();
+    background(
+        move || {
+            let mut d = rfd::FileDialog::new().set_title(&title).add_filter("Back-up (zip)", &["zip"]);
+            if let Some(s) = start.filter(|s| Path::new(s).is_dir()) {
+                d = d.set_directory(s);
+            }
+            d.pick_file()
+        },
+        move |r| {
+            if let Ok(Some(p)) = r {
+                then(p);
+            }
+        },
+    );
+}
+
+fn offer_to_open(p: Profile, title: &str, message: String) {
+    let spec = DialogSpec { title: title.into(), message, ok: "Claude openen".into(), cancel: Some("Sluiten".into()), width: Some(560.0), ..Default::default() };
+    show_dialog(spec, move |r| {
+        if r.ok {
+            open_profile(p, false, true);
+        }
+    });
+}
+
+// ---------------------------------------------------------------- move the work folder
+
+fn move_workfolder(p: Profile) {
+    if with(|a| a.busy || a.demo) {
+        return;
+    }
+    let start = move |p: Profile, src: PathBuf| {
+        let parent = src.parent().map(|x| x.display().to_string());
+        pick_folder("Kies de nieuwe plek voor de werkmap", parent, move |chosen| prepare_move(p, src, chosen));
+    };
+    match workspace::current(&p) {
+        Some(c) if Path::new(&c).is_dir() => start(p, PathBuf::from(c)),
+        Some(c) => show_problem(Problem::user(format!("De werkmap van '{}' bestaat niet (meer):\n{c}", p.name))),
+        None => confirm(
+            "Werkmap verplaatsen",
+            &format!(
+                "Voor '{}' is in Claude geen werkmap ingesteld. Claude gebruikt dan zijn standaardmap.\n\nWil je zelf aanwijzen welke map je wilt verplaatsen?",
+                p.name
+            ),
+            "Map kiezen…",
+            "Annuleren",
+            move |yes| {
+                if yes {
+                    pick_folder("Welke map wil je verplaatsen?", None, move |src| start(p, src));
+                }
+            },
+        ),
+    }
+}
+
+fn prepare_move(p: Profile, src: PathBuf, chosen: PathBuf) {
+    let dst = match workspace::target_for(&src, &chosen) {
+        Ok(d) => d,
+        Err(e) => return show_problem(e),
+    };
+    run_job(
+        "Werkmap verplaatsen",
+        move |job| {
+            let s = files::scan(&src, true, &|_| false, job, "Bestanden tellen…")?;
+            Ok(MovePlan {
+                free: files::free_space(&dst),
+                network: files::is_network(&dst),
+                running: actions::is_running(&p, &claude::get_running()),
+                bytes: s.bytes,
+                build_bytes: s.build_bytes,
+                count: s.files.len(),
+                p,
+                src,
+                dst,
+            })
+        },
+        confirm_move,
+    );
+}
+
+struct MovePlan {
+    p: Profile,
+    src: PathBuf,
+    dst: PathBuf,
+    bytes: u64,
+    build_bytes: u64,
+    count: usize,
+    free: Option<u64>,
+    network: bool,
+    running: bool,
+}
+
+fn move_spec(m: &MovePlan) -> DialogSpec {
+    let mut note = vec![];
+    if m.running {
+        note.push(format!("Claude met '{}' wordt eerst gesloten, ook lopende sessies.", m.p.name));
+    }
+    if m.network {
+        note.push("⚠ Dit is een netwerkmap. Bouwen en git zijn daar trager, en als de NAS uit staat of slaapt, kan Claude niet bij je projecten. Cowork (de virtuele machine van Claude) kan een netwerkmap mogelijk niet gebruiken.".to_string());
+    }
+    if let Some(free) = m.free.filter(|f| *f < m.bytes + m.build_bytes) {
+        note.push(format!("Vrij op de nieuwe plek: {}.", files::size(free)));
+    }
+    note.push("Daarna past Claude Profiles de verwijzingen in Claude aan: vertrouwde en vastgezette mappen, sessies, git-controlepunten, en de geschiedenis en het geheugen van Claude Code. De oude map wordt pas verwijderd als de kopie gecontroleerd is.".into());
+    DialogSpec {
+        title: "Werkmap verplaatsen".into(),
+        message: format!(
+            "Werkmap van '{}' verplaatsen?\n\nVan:   {}\nNaar:  {}\n\n{} aan projecten ({} bestanden).",
+            m.p.name,
+            m.src.display(),
+            m.dst.display(),
+            files::size(m.bytes),
+            files::count(m.count)
+        ),
+        options: vec![
+            option(
+                "Bouwbestanden niet meenemen",
+                if m.build_bytes > 0 {
+                    format!("{} aan target, node_modules, build en dergelijke. Die worden bij de volgende build opnieuw gemaakt.", files::size(m.build_bytes))
+                } else {
+                    "Geen bouwbestanden gevonden.".into()
+                },
+                true,
+                m.build_bytes > 0,
+            ),
+            option("Oude map daarna verwijderen", "Pas nadat alles gekopieerd en gecontroleerd is. Zo komt de ruimte op je schijf vrij.", true, true),
+        ],
+        note: note.join("\n\n"),
+        ok: "Verplaatsen".into(),
+        cancel: Some("Annuleren".into()),
+        width: Some(620.0),
+        ..Default::default()
+    }
+}
+
+fn confirm_move(m: MovePlan) {
+    let spec = move_spec(&m);
+    show_dialog(spec, move |r| {
+        if !r.ok {
+            return;
+        }
+        let (skip_build, remove_old) = (r.options[0] || m.build_bytes == 0, r.options[1]);
+        let MovePlan { p, src, dst, .. } = m;
+        let p2 = p.clone();
+        run_job(
+            "Werkmap verplaatsen",
+            move |job| workspace::move_folder(&p2, &src, &dst, skip_build, remove_old, job).map(|r| (r, src, dst)),
+            move |(r, src, dst)| {
+                let mut lines = vec![
+                    format!("De werkmap staat nu in {}.", dst.display()),
+                    format!("{} bestanden ({}) gekopieerd en gecontroleerd.", files::count(r.files), files::size(r.bytes)),
+                ];
+                if r.build_skipped > 0 {
+                    lines.push(format!("{} aan bouwbestanden niet meegenomen.", files::size(r.build_skipped)));
+                }
+                lines.push(format!(
+                    "{} instellingenbestand(en) van Claude bijgewerkt; {} map(pen) met geschiedenis en geheugen van Claude Code meeverhuisd.",
+                    r.settings_changed, r.history_moved
+                ));
+                lines.extend(r.worktrees.iter().cloned());
+                if r.links_skipped > 0 {
+                    lines.push(format!("{} snelkoppeling(en)/junction(s) niet meegekopieerd.", r.links_skipped));
+                }
+                match &r.old_removed {
+                    Some(Ok(())) => lines.push(format!("De oude map {} is verwijderd.", src.display())),
+                    Some(Err(e)) => lines.push(format!("De oude map is niet helemaal verwijderd ({e}). Verwijder de rest zelf als Claude gesloten is.")),
+                    None => lines.push(format!("De oude map staat er nog: {}", src.display())),
+                }
+                lines.push(format!("Een kopie van de oude instellingen staat in {}.", paths::pretty(&r.backup_of_settings)));
+                offer_to_open(p, "Werkmap verplaatst", lines.join("\n\n"));
+            },
+        );
+    });
+}
+
+// ---------------------------------------------------------------- backups
+
+fn backup_profile(p: Profile) {
+    if with(|a| a.busy || a.demo) {
+        return;
+    }
+    let start = with(|a| a.config.backup_dir.clone());
+    pick_folder("Kies de map voor de back-up (bijvoorbeeld op je NAS)", start, move |folder| {
+        let work = workspace::current(&p).map(PathBuf::from).filter(|w| w.is_dir());
+        run_job(
+            "Back-up maken",
+            move |job| {
+                let data = files::scan(Path::new(&p.full_data_dir()), false, &|r: &Path| {
+                    r.file_name().is_some_and(|n| backup::NOT_BACKED_UP.contains(&n.to_string_lossy().to_lowercase().as_str()))
+                }, job, "Claude-gegevens tellen…")?;
+                let ws = match &work {
+                    Some(w) => Some(files::scan(w, true, &|_| false, job, "Werkmap tellen…")?),
+                    None => None,
+                };
+                Ok((p, folder, work, data.bytes, ws.as_ref().map(|s| (s.bytes, s.build_bytes))))
+            },
+            |(p, folder, work, data_bytes, ws)| {
+                let (work_bytes, build_bytes) = ws.unwrap_or((0, 0));
+                let spec = DialogSpec {
+                    title: "Back-up maken".into(),
+                    message: format!("Back-up van '{}' maken in:\n{}", p.name, folder.display()),
+                    options: vec![
+                        option(
+                            "Claude-gegevens",
+                            format!("Login, instellingen en gesprekken ({}). Zonder caches en zonder de virtuele machine (die downloadt Claude zelf opnieuw). Claude wordt daarvoor even gesloten.", files::size(data_bytes)),
+                            true,
+                            true,
+                        ),
+                        option(
+                            "Werkmap",
+                            match &work {
+                                Some(w) => format!("{} ({})", w.display(), files::size(work_bytes)),
+                                None => "Voor dit profiel is geen werkmap ingesteld.".into(),
+                            },
+                            true,
+                            work.is_some(),
+                        ),
+                        option(
+                            "Bouwbestanden overslaan",
+                            format!("{} aan target, node_modules en dergelijke; die worden bij een build opnieuw gemaakt.", files::size(build_bytes)),
+                            true,
+                            build_bytes > 0,
+                        ),
+                    ],
+                    ok_needs: vec![0, 1],
+                    ok: "Back-up maken".into(),
+                    cancel: Some("Annuleren".into()),
+                    width: Some(600.0),
+                    ..Default::default()
+                };
+                show_dialog(spec, move |r| {
+                    if !r.ok {
+                        return;
+                    }
+                    with(|a| {
+                        a.config.backup_dir = Some(folder.display().to_string());
+                        let _ = store::save(&a.config);
+                    });
+                    let (with_data, with_work, skip_build) = (r.options[0], r.options[1], r.options[2] || build_bytes == 0);
+                    let p2 = p.clone();
+                    run_job(
+                        "Back-up maken",
+                        move |job| backup::create(&p2, work.as_deref(), &folder, with_data, with_work, skip_build, job),
+                        move |r| {
+                            if r.was_running {
+                                open_profile(p.clone(), false, true);
+                            }
+                            let mut msg = format!(
+                                "De back-up is klaar:\n{}\n\n{} bestanden, {} (ingepakt {}).",
+                                r.zip.display(),
+                                files::count(r.files),
+                                files::size(r.bytes),
+                                files::size(r.zip_bytes)
+                            );
+                            if !r.unreadable.is_empty() {
+                                msg.push_str(&format!("\n\n{} bestand(en) konden niet gelezen worden (in gebruik); die staan in het logboek.", r.unreadable.len()));
+                            }
+                            let folder = r.zip.parent().map(Path::to_path_buf);
+                            let spec = DialogSpec { title: "Back-up klaar".into(), message: msg, ok: "Map openen".into(), cancel: Some("Sluiten".into()), width: Some(560.0), ..Default::default() };
+                            show_dialog(spec, move |r| {
+                                if let (true, Some(f)) = (r.ok, folder) {
+                                    let _ = shell::open(f);
+                                }
+                            });
+                        },
+                    );
+                });
+            },
+        );
+    });
+}
+
+fn restore_profile(p: Profile) {
+    if with(|a| a.busy || a.demo) {
+        return;
+    }
+    let start = with(|a| a.config.backup_dir.clone());
+    pick_zip("Kies de back-up om terug te zetten", start, move |zip| {
+        background(move || backup::read_manifest(&zip).map(|m| (m, zip)), move |r| {
+            let (m, zip) = match r.and_then(|x| x) {
+                Ok(x) => x,
+                Err(e) => return show_problem(e),
+            };
+            // Only into this profile's own work folder: the folder in the backup may belong to another profile now.
+            let target = workspace::current(&p).map(PathBuf::from);
+            let mut note = vec![];
+            if !m.profile.eq_ignore_ascii_case(&p.name) {
+                note.push(format!("⚠ Deze back-up is van een ander profiel ('{}'). Hij wordt teruggezet in '{}'.", m.profile, p.name));
+            }
+            note.push(format!("Claude met '{}' wordt eerst gesloten.", p.name));
+            let spec = DialogSpec {
+                title: "Back-up terugzetten".into(),
+                message: format!("Back-up van '{}', gemaakt op {}.\n{}", m.profile, m.created.get(..16).unwrap_or(&m.created), zip.display()),
+                options: vec![
+                    option(
+                        "Claude-gegevens terugzetten",
+                        if m.has_data {
+                            format!("Vervangt login, instellingen en gesprekken van '{}'. De huidige gegevens blijven bewaard in een map met '.voor-herstel' in de naam.", p.name)
+                        } else {
+                            "Niet in deze back-up.".into()
+                        },
+                        true,
+                        m.has_data,
+                    ),
+                    option(
+                        "Werkmap terugzetten",
+                        match (&target, m.has_work) {
+                            (Some(t), true) => format!("Naar {}. Bestanden met dezelfde naam worden overschreven; andere bestanden blijven staan.", t.display()),
+                            (None, true) => "Dit profiel heeft (nog) geen werkmap. Stel er een in Claude in, of gebruik de opdrachtregel met --from <map>.".into(),
+                            _ => "Niet in deze back-up.".into(),
+                        },
+                        true,
+                        m.has_work && target.is_some(),
+                    ),
+                ],
+                ok_needs: vec![0, 1],
+                note: note.join("\n\n"),
+                ok: "Terugzetten".into(),
+                cancel: Some("Annuleren".into()),
+                width: Some(600.0),
+                ..Default::default()
+            };
+            show_dialog(spec, move |r| {
+                if !r.ok {
+                    return;
+                }
+                let (data, work) = (r.options[0], if r.options[1] { target } else { None });
+                let p2 = p.clone();
+                run_job(
+                    "Back-up terugzetten",
+                    move |job| backup::restore(&p2, &zip, data, work.as_deref(), job),
+                    move |r| {
+                        let mut msg = format!("{} bestanden teruggezet.", files::count(r.files));
+                        if let Some(prev) = r.previous_data {
+                            msg.push_str(&format!(
+                                "\n\nDe gegevens van vóór het terugzetten staan nog in:\n{}\nVerwijder die map als alles goed werkt.",
+                                paths::pretty(prev)
+                            ));
+                        }
+                        offer_to_open(p, "Back-up teruggezet", msg);
+                    },
+                );
+            });
+        });
+    });
+}
+
+// ---------------------------------------------------------------- free space
+
+fn cleanup_profile(p: Profile) {
+    if with(|a| a.busy || a.demo) {
+        return;
+    }
+    let work = workspace::current(&p).map(PathBuf::from);
+    let p2 = p.clone();
+    run_job(
+        "Ruimte vrijmaken",
+        move |job| backup::plan_cleanup(&p2, work.as_deref(), job),
+        move |plan| {
+            let top: Vec<String> = plan
+                .build
+                .iter()
+                .take(4)
+                .map(|(d, s)| format!("{} ({})", d.file_name().unwrap_or_default().to_string_lossy(), files::size(*s)))
+                .collect();
+            let projects: Vec<String> = plan
+                .build
+                .iter()
+                .take(4)
+                .filter_map(|(d, _)| d.parent().and_then(|x| x.file_name()).map(|n| n.to_string_lossy().to_string()))
+                .collect();
+            let examples = top.iter().zip(&projects).map(|(t, pr)| format!("{pr}\\{t}")).collect::<Vec<_>>().join(", ");
+            let spec = DialogSpec {
+                title: "Ruimte vrijmaken".into(),
+                message: format!("Ruimte vrijmaken voor '{}'.", p.name),
+                options: vec![
+                    option(
+                        format!("Caches van Claude ({})", files::size(plan.cache_bytes)),
+                        "Claude maakt ze zelf opnieuw aan. Login en gesprekken blijven. Claude wordt daarvoor even gesloten.",
+                        true,
+                        plan.cache_bytes > 0,
+                    ),
+                    option(
+                        format!("Bouwbestanden in de werkmap ({})", files::size(plan.build_bytes)),
+                        if plan.build.is_empty() {
+                            "Geen gevonden.".to_string()
+                        } else {
+                            format!(
+                                "{} mappen, o.a. {examples}. Worden definitief verwijderd en bij de volgende build opnieuw gemaakt (node_modules met npm install).",
+                                plan.build.len()
+                            )
+                        },
+                        false,
+                        !plan.build.is_empty(),
+                    ),
+                ],
+                ok_needs: vec![0, 1],
+                ok: "Vrijmaken".into(),
+                cancel: Some("Annuleren".into()),
+                width: Some(600.0),
+                ..Default::default()
+            };
+            show_dialog(spec, move |r| {
+                if !r.ok {
+                    return;
+                }
+                let (caches, build) = (r.options[0], r.options[1]);
+                let p2 = p.clone();
+                run_job(
+                    "Ruimte vrijmaken",
+                    move |job| backup::clean(&p2, &plan, caches, build, job),
+                    move |(freed, failed)| {
+                        let mut msg = format!("{} vrijgemaakt.", files::size(freed));
+                        if !failed.is_empty() {
+                            msg.push_str(&format!("\n\n{} map(pen) konden niet verwijderd worden (in gebruik); die staan in het logboek.", failed.len()));
+                        }
+                        if caches {
+                            offer_to_open(p, "Ruimte vrijgemaakt", msg);
+                        } else {
+                            info_dialog("Ruimte vrijgemaakt", &msg);
+                        }
+                    },
+                );
+            });
+        },
+    );
+}
+
 // ================================================================ updates
 
 /// Asks GitHub for a newer version. Quiet when nothing is found or GitHub cannot be reached (offline is normal).
@@ -960,12 +1502,21 @@ struct DialogSpec {
     ok: String,
     cancel: Option<String>,
     width: Option<f32>,
+    options: Vec<OptionLine>,
+    /// OK is only enabled while at least one of these options is ticked.
+    ok_needs: Vec<usize>,
 }
 
 struct DialogResult {
     ok: bool,
     input: String,
     checked: bool,
+    /// Per option: ticked (and enabled).
+    options: Vec<bool>,
+}
+
+fn option(text: impl Into<String>, detail: impl Into<String>, checked: bool, enabled: bool) -> OptionLine {
+    OptionLine { text: text.into().into(), detail: detail.into().into(), checked: checked && enabled, enabled }
 }
 
 fn show_dialog(spec: DialogSpec, on_result: impl FnOnce(DialogResult) + 'static) {
@@ -994,6 +1545,31 @@ fn show_dialog(spec: DialogSpec, on_result: impl FnOnce(DialogResult) + 'static)
     d.set_note(spec.note.into());
     d.set_lines(ModelRc::from(Rc::new(VecModel::from(spec.lines))));
     d.set_ok_text(if spec.ok.is_empty() { "OK".into() } else { spec.ok.into() });
+    let opts = Rc::new(VecModel::from(spec.options));
+    d.set_options(ModelRc::from(opts.clone()));
+    let update_ok: Rc<dyn Fn()> = {
+        let (opts, w, needs) = (opts.clone(), d.as_weak(), spec.ok_needs);
+        Rc::new(move || {
+            if needs.is_empty() {
+                return;
+            }
+            let any = needs.iter().any(|&i| opts.row_data(i).is_some_and(|o| o.checked && o.enabled));
+            if let Some(d) = w.upgrade() {
+                d.set_ok_enabled(any);
+            }
+        })
+    };
+    update_ok();
+    {
+        let opts = opts.clone();
+        d.on_option_toggled(move |i, checked| {
+            if let Some(mut o) = opts.row_data(i as usize) {
+                o.checked = checked;
+                opts.set_row_data(i as usize, o);
+            }
+            update_ok();
+        });
+    }
     d.set_cancel_text(spec.cancel.unwrap_or_default().into());
 
     let id = NEXT_DIALOG.with(|n| {
@@ -1004,9 +1580,11 @@ fn show_dialog(spec: DialogSpec, on_result: impl FnOnce(DialogResult) + 'static)
     let finish = {
         let weak = d.as_weak();
         let callback = callback.clone();
+        let opts = opts.clone();
         move |ok: bool| {
             let Some(d) = weak.upgrade() else { return };
-            let result = DialogResult { ok, input: d.get_input().trim().to_string(), checked: d.get_checked() };
+            let options = (0..opts.row_count()).map(|i| opts.row_data(i).is_some_and(|o| o.checked && o.enabled)).collect();
+            let result = DialogResult { ok, input: d.get_input().trim().to_string(), checked: d.get_checked(), options };
             let _ = d.hide();
             // Drop it later: we are inside one of its own callbacks.
             let _ = slint::invoke_from_event_loop(move || DIALOGS.with(|list| list.borrow_mut().retain(|(i, _)| *i != id)));
@@ -1128,4 +1706,36 @@ fn demo_rows(mode: &str) {
         }
     });
     FORCED_DARK.with(|f| f.set(Some(dark)));
+
+    // CLAUDE_PROFILES_DEMO=light,move / light,progress: the move dialog or the progress window, with made-up data.
+    let mode = mode.to_string();
+    slint::Timer::single_shot(Duration::from_millis(600), move || {
+        let user = dirs::home_dir().unwrap_or_default();
+        if mode.contains("move") {
+            let m = MovePlan {
+                p: Profile { name: "Werk".into(), is_default: false, data_dir: String::new() },
+                src: user.join("Desktop").join("Claude-Werk"),
+                dst: PathBuf::from(r"N:\claude\werk"),
+                bytes: 2_310_000_000,
+                build_bytes: 30_870_000_000,
+                count: 48_211,
+                free: None,
+                network: true,
+                running: true,
+            };
+            show_dialog(move_spec(&m), |_| {});
+        }
+        if mode.contains("progress") {
+            if let Ok(d) = ProgressDialog::new() {
+                d.set_heading("Werkmap verplaatsen".into());
+                d.set_text("Kopiëren…".into());
+                d.set_detail("1,4 GB van 2,3 GB · bestand 29.380 van 48.211".into());
+                d.set_progress(0.61);
+                d.invoke_set_dark(dark);
+                let _ = d.show();
+                apply_forced_theme(&d);
+                PROGRESS.with(|p| *p.borrow_mut() = Some(d));
+            }
+        }
+    });
 }

@@ -4,7 +4,9 @@
 use crate::actions::{self, Problem, Res};
 use crate::checks::{self, CheckResult, Level};
 use crate::store::{self, Config, Profile};
-use crate::{claude, log, paths, shell};
+use crate::files::{self, Job};
+use crate::{backup, claude, log, paths, shell, workspace};
+use std::path::{Path, PathBuf};
 
 struct Out {
     console: bool,
@@ -50,6 +52,22 @@ fn run_inner(a: &[String], out: &Out) -> Res<i32> {
     let name = a.iter().skip(1).find(|x| !x.starts_with("--")).cloned();
     let has = |flag: &str| a.iter().any(|x| x.eq_ignore_ascii_case(flag));
     let force = has("--force");
+    // Positional arguments after the command (flags and the value after --from left out).
+    let positional: Vec<String> = {
+        let mut v = vec![];
+        let mut skip = false;
+        for x in a.iter().skip(1) {
+            if skip {
+                skip = false;
+            } else if x.eq_ignore_ascii_case("--from") {
+                skip = true;
+            } else if !x.starts_with("--") {
+                v.push(x.clone());
+            }
+        }
+        v
+    };
+    let from = a.iter().position(|x| x.eq_ignore_ascii_case("--from")).and_then(|i| a.get(i + 1)).cloned();
     let need = |config: &Config| -> Res<usize> {
         let n = name.as_deref().ok_or_else(|| Problem::user("Geef een profielnaam op."))?;
         config.find(n).ok_or_else(|| {
@@ -90,6 +108,110 @@ fn run_inner(a: &[String], out: &Out) -> Res<i32> {
                 actions::delete_data(&p)?;
             }
             out.line(format!("'{}' verwijderd.", p.name));
+            Ok(0)
+        }
+        "workdir" => {
+            let p = &config.profiles[need(&config)?];
+            match workspace::current(p) {
+                Some(w) => {
+                    let job = cli_job(out);
+                    let s = files::scan(Path::new(&w), true, &|_| false, &job, "Tellen…")?;
+                    out.line(format!(
+                        "Werkmap van '{}': {w}\n  {} zonder bouwbestanden, plus {} bouwbestanden ({} mappen)",
+                        p.name,
+                        files::size(s.bytes),
+                        files::size(s.build_bytes),
+                        s.build.len()
+                    ));
+                }
+                None => out.line(format!("Voor '{}' is in Claude geen werkmap ingesteld.", p.name)),
+            }
+            Ok(0)
+        }
+        "move-workdir" => {
+            let p = config.profiles[need(&config)?].clone();
+            let src = from.clone().or_else(|| workspace::current(&p)).ok_or_else(|| {
+                Problem::user(format!("Voor '{}' is geen werkmap ingesteld. Geef de huidige map op met --from <map>.", p.name))
+            })?;
+            let chosen = positional.get(1).ok_or_else(|| Problem::user("Geef de nieuwe plek op."))?;
+            let dst = workspace::target_for(Path::new(&src), Path::new(chosen))?;
+            out.line(format!("Van:  {src}\nNaar: {}", dst.display()));
+            if files::is_network(&dst) {
+                out.line("Let op: dit is een netwerkmap. Bouwen en git zijn daar trager, en zonder verbinding kan Claude niet bij je projecten.");
+            }
+            if !has("--yes") {
+                out.line("Voeg --yes toe om te verplaatsen.");
+                return Ok(3);
+            }
+            let job = cli_job(out);
+            let r = workspace::move_folder(&p, Path::new(&src), &dst, !has("--with-build-output"), !has("--keep-old"), &job)?;
+            out.line(format!(
+                "\rVerplaatst: {} bestanden, {}. {} bouwbestanden niet meegenomen. {} instellingenbestand(en) bijgewerkt, {} geschiedenismap(pen) verplaatst.",
+                files::count(r.files),
+                files::size(r.bytes),
+                files::size(r.build_skipped),
+                r.settings_changed,
+                r.history_moved
+            ));
+            for w in &r.worktrees {
+                out.line(format!("  {w}"));
+            }
+            if let Some(Err(e)) = &r.old_removed {
+                out.line(format!("Oude map niet helemaal verwijderd: {e}"));
+            }
+            out.line(format!("Reservekopie van de oude instellingen: {}", r.backup_of_settings.display()));
+            Ok(0)
+        }
+        "backup" => {
+            let p = config.profiles[need(&config)?].clone();
+            let folder = positional.get(1).ok_or_else(|| Problem::user("Geef de map voor de back-up op."))?;
+            let work = workspace::current(&p).map(PathBuf::from);
+            let job = cli_job(out);
+            let r = backup::create(&p, work.as_deref(), Path::new(folder), !has("--workdir-only"), !has("--data-only"), !has("--with-build-output"), &job)?;
+            out.line(format!("\rBack-up: {} ({} bestanden, {} → {}).", r.zip.display(), files::count(r.files), files::size(r.bytes), files::size(r.zip_bytes)));
+            for u in &r.unreadable {
+                out.line(format!("  niet te lezen: {u}"));
+            }
+            Ok(if r.unreadable.is_empty() { 0 } else { 2 })
+        }
+        "restore" => {
+            let p = config.profiles[need(&config)?].clone();
+            let zip = positional.get(1).ok_or_else(|| Problem::user("Geef het zip-bestand op."))?;
+            let m = backup::read_manifest(Path::new(zip))?;
+            out.line(format!("Back-up van '{}', gemaakt {} (gegevens: {}, werkmap: {}).", m.profile, m.created, m.has_data, m.has_work));
+            let data = m.has_data && !has("--workdir-only");
+            let work: Option<PathBuf> = if m.has_work && !has("--data-only") {
+                Some(PathBuf::from(from.clone().or_else(|| workspace::current(&p)).ok_or_else(|| Problem::user("Dit profiel heeft geen werkmap. Geef met --from de map op waar de werkmap heen moet."))?))
+            } else {
+                None
+            };
+            if !has("--yes") {
+                out.line("Voeg --yes toe om terug te zetten.");
+                return Ok(3);
+            }
+            let job = cli_job(out);
+            let r = backup::restore(&p, Path::new(zip), data, work.as_deref(), &job)?;
+            out.line(format!("\rTeruggezet: {} bestanden.", files::count(r.files)));
+            if let Some(prev) = r.previous_data {
+                out.line(format!("De vorige gegevens staan nog in {}", prev.display()));
+            }
+            Ok(0)
+        }
+        "cleanup" => {
+            let p = config.profiles[need(&config)?].clone();
+            let work = workspace::current(&p).map(PathBuf::from);
+            let job = cli_job(out);
+            let plan = backup::plan_cleanup(&p, work.as_deref(), &job)?;
+            out.line(format!("\rCaches: {}. Bouwbestanden in de werkmap: {} ({} mappen).", files::size(plan.cache_bytes), files::size(plan.build_bytes), plan.build.len()));
+            if !has("--yes") {
+                out.line("Voeg --yes toe om de caches te verwijderen (en --build-output voor de bouwbestanden).");
+                return Ok(3);
+            }
+            let (freed, failed) = backup::clean(&p, &plan, true, has("--build-output"), &job)?;
+            out.line(format!("\rVrijgemaakt: {}.", files::size(freed)));
+            for f in &failed {
+                out.line(format!("  niet verwijderd: {f}"));
+            }
             Ok(0)
         }
         "log" => {
@@ -167,6 +289,20 @@ fn check_all(config: &Config, out: &Out) -> bool {
     ok
 }
 
+/// Progress on one console line.
+fn cli_job(out: &Out) -> Job {
+    let console = out.console;
+    Job::new(Default::default(), move |s| {
+        if console {
+            use std::io::Write;
+            let line = if s.detail.is_empty() { s.text } else { format!("{} {}", s.text, s.detail) };
+            let line: String = line.chars().take(110).collect();
+            print!("\r{line:<110}");
+            let _ = std::io::stdout().flush();
+        }
+    })
+}
+
 fn print(results: &[CheckResult], out: &Out) {
     for r in results {
         out.line(format!("  {} {}", r.level.glyph(), r.message));
@@ -184,6 +320,11 @@ fn usage(out: &Out) {
   ClaudeProfiles save   <naam>             huidig standaardaccount opslaan
   ClaudeProfiles remove <naam> [--delete-data]
   ClaudeProfiles log                       logboek openen (fouten en acties)
+  ClaudeProfiles workdir <naam>            werkmap van het profiel tonen, met grootte
+  ClaudeProfiles move-workdir <naam> <nieuwe plek> [--from <map>] [--with-build-output] [--keep-old] --yes
+  ClaudeProfiles backup  <naam> <map> [--data-only | --workdir-only] [--with-build-output]
+  ClaudeProfiles restore <naam> <zip> [--data-only | --workdir-only] [--from <werkmap>] --yes
+  ClaudeProfiles cleanup <naam> [--build-output] --yes   caches (en bouwbestanden) verwijderen
   ClaudeProfiles --version
   ClaudeProfiles --tray                    verborgen starten in het systeemvak";
     if out.console {
