@@ -26,6 +26,9 @@ use crate::REPO_URL;
 
 const UPDATE_INTERVAL_SECS: u32 = 12 * 3600;
 
+/// Shown in every dialog that copies over, moves or deletes files.
+const OWN_RISK: &str = "Op eigen risico. Maak eerst zelf een back-up van je projecten en Claude-gegevens op een veilige plek (andere schijf, NAS of cloud) en controleer die. Deze functie kopieert, overschrijft en verwijdert bestanden.";
+
 /// One card: a saved profile, or a running instance that is not saved yet.
 #[derive(Clone)]
 struct RowMeta {
@@ -846,7 +849,7 @@ fn info() {
     let spec = DialogSpec {
         title: "Over Claude Profiles".into(),
         message: format!(
-            "Claude Profiles {}{}\n\nWerk met meerdere accounts in Claude Desktop.\n\nClaude: {}\nInstellingen: {}\nLogboek: {} (bewaard: {} dagen)\n\n{REPO_URL}",
+            "Claude Profiles {}{}\n\nWerk met meerdere accounts in Claude Desktop.\nGebruik op eigen risico, zonder garantie. Maak zelf back-ups van je gegevens.\n\nClaude: {}\nInstellingen: {}\nLogboek: {} (bewaard: {} dagen)\n\n{REPO_URL}",
             env!("CARGO_PKG_VERSION"),
             match with(|a| a.update.as_ref().map(|r| r.version.clone())) {
                 Some(v) => format!(" · versie {v} is beschikbaar (knop Bijwerken in het hoofdvenster)"),
@@ -1101,6 +1104,7 @@ fn move_spec(m: &MovePlan) -> DialogSpec {
             option("Oude map daarna verwijderen", "Pas nadat alles gekopieerd en gecontroleerd is. Zo komt de ruimte op je schijf vrij.", true, true),
         ],
         note: note.join("\n\n"),
+        warning: OWN_RISK.into(),
         ok: "Verplaatsen".into(),
         cancel: Some("Annuleren".into()),
         width: Some(620.0),
@@ -1198,6 +1202,7 @@ fn backup_profile(p: Profile) {
                         ),
                     ],
                     ok_needs: vec![0, 1],
+                    note: "Deze back-up is een hulpmiddel, geen vervanging voor je eigen back-up. Controleer na afloop of het zip-bestand te openen is. Gebruik op eigen risico.".into(),
                     ok: "Back-up maken".into(),
                     cancel: Some("Annuleren".into()),
                     width: Some(600.0),
@@ -1290,6 +1295,7 @@ fn restore_profile(p: Profile) {
                 ],
                 ok_needs: vec![0, 1],
                 note: note.join("\n\n"),
+                warning: OWN_RISK.into(),
                 ok: "Terugzetten".into(),
                 cancel: Some("Annuleren".into()),
                 width: Some(600.0),
@@ -1370,6 +1376,7 @@ fn cleanup_profile(p: Profile) {
                     ),
                 ],
                 ok_needs: vec![0, 1],
+                warning: OWN_RISK.into(),
                 ok: "Vrijmaken".into(),
                 cancel: Some("Annuleren".into()),
                 width: Some(600.0),
@@ -1503,6 +1510,7 @@ struct DialogSpec {
     cancel: Option<String>,
     width: Option<f32>,
     options: Vec<OptionLine>,
+    warning: String,
     /// OK is only enabled while at least one of these options is ticked.
     ok_needs: Vec<usize>,
 }
@@ -1543,6 +1551,7 @@ fn show_dialog(spec: DialogSpec, on_result: impl FnOnce(DialogResult) + 'static)
         d.set_check_enabled(enabled);
     }
     d.set_note(spec.note.into());
+    d.set_warning(spec.warning.into());
     d.set_lines(ModelRc::from(Rc::new(VecModel::from(spec.lines))));
     d.set_ok_text(if spec.ok.is_empty() { "OK".into() } else { spec.ok.into() });
     let opts = Rc::new(VecModel::from(spec.options));

@@ -540,6 +540,8 @@ export component Dialog inherits Window {
     in property <string> cancel-text;
     in property <[OptionLine]> options;
     in-out property <bool> ok-enabled: true;
+    // Highlighted warning (own risk, make a backup first).
+    in property <string> warning;
 
     callback ok();
     callback cancel();
@@ -581,6 +583,32 @@ export component Dialog inherits Window {
             text: root.check-text;
             enabled: root.check-enabled;
             checked <=> root.checked;
+        }
+
+        if root.warning != "": Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.orange;
+            background: Theme.orange.transparentize(88%);
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 10px;
+                Text {
+                    text: "\u{E7BA}";
+                    font-family: Theme.icon-font;
+                    font-size: 18px;
+                    color: Theme.orange;
+                    vertical-alignment: top;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.warning;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Palette.foreground;
+                }
+            }
         }
 
         for opt[i] in root.options: VerticalLayout {

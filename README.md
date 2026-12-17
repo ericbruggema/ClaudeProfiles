@@ -6,6 +6,15 @@ zodat elk profiel een eigen login, geschiedenis en instellingen heeft. Meerdere 
 
 > Dit gebruikt een niet-officiële Electron-optie. Een update van Claude kan het in theorie breken.
 
+> [!WARNING]
+> **Gebruik op eigen risico. Maak altijd eerst zelf een back-up.**
+> Claude Profiles is een hulpmiddel van een gebruiker, geen product van Anthropic, en wordt geleverd zonder enige garantie.
+> Vooral **werkmap verplaatsen**, **back-up terugzetten** en **ruimte vrijmaken** kopiëren, overschrijven en verwijderen
+> bestanden. Ze zijn zorgvuldig gemaakt en getest, maar fouten, een volle schijf, een wegvallende NAS of een stroomstoring
+> kunnen gegevens kosten. Kopieer je projecten en je Claude-gegevens daarom eerst zelf naar een veilige plek
+> (een andere schijf, je NAS of een cloudmap) voordat je deze functies gebruikt. De ingebouwde back-up is een hulpmiddel,
+> geen vervanging voor je eigen back-up.
+
 ![Claude Profiles met drie profielen en een draaiende Claude die nog niet is opgeslagen](docs/screenshot-licht.png)
 
 <details>
@@ -67,6 +76,10 @@ Is die er, dan zie je een melding bovenin het venster en staat **Bijwerken naar 
 De **werkmap** is de map waarin Claude (Cowork, Claude Code) je projecten maakt, bijvoorbeeld
 `C:\Users\<jij>\Desktop\Claude-Werk`. Je stelt hem in Claude in; Claude Profiles leest hem per profiel uit.
 De gegevens van Claude zelf (login, gesprekken) staan daar los van.
+
+> [!CAUTION]
+> **Maak eerst zelf een back-up van je werkmap en Claude-gegevens, en controleer die.** Alles hieronder gebruik je op
+> eigen risico; de functies kopiëren, overschrijven en verwijderen bestanden. Zie de waarschuwing bovenaan.
 
 ### Werkmap verplaatsen
 

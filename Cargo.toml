@@ -1,6 +1,6 @@
 [package]
 name = "claude-profiles"
-version = "3.2.0"
+version = "3.2.1"
 edition = "2024"
 description = "Werk met meerdere accounts in Claude Desktop op Windows"
 repository = "https://github.com/ericbruggema/ClaudeProfiles"

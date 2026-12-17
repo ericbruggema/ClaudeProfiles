@@ -136,6 +136,7 @@ fn run_inner(a: &[String], out: &Out) -> Res<i32> {
             let chosen = positional.get(1).ok_or_else(|| Problem::user("Geef de nieuwe plek op."))?;
             let dst = workspace::target_for(Path::new(&src), Path::new(chosen))?;
             out.line(format!("Van:  {src}\nNaar: {}", dst.display()));
+            out.line(OWN_RISK);
             if files::is_network(&dst) {
                 out.line("Let op: dit is een netwerkmap. Bouwen en git zijn daar trager, en zonder verbinding kan Claude niet bij je projecten.");
             }
@@ -179,6 +180,7 @@ fn run_inner(a: &[String], out: &Out) -> Res<i32> {
             let zip = positional.get(1).ok_or_else(|| Problem::user("Geef het zip-bestand op."))?;
             let m = backup::read_manifest(Path::new(zip))?;
             out.line(format!("Back-up van '{}', gemaakt {} (gegevens: {}, werkmap: {}).", m.profile, m.created, m.has_data, m.has_work));
+            out.line(OWN_RISK);
             let data = m.has_data && !has("--workdir-only");
             let work: Option<PathBuf> = if m.has_work && !has("--data-only") {
                 Some(PathBuf::from(from.clone().or_else(|| workspace::current(&p)).ok_or_else(|| Problem::user("Dit profiel heeft geen werkmap. Geef met --from de map op waar de werkmap heen moet."))?))
@@ -203,6 +205,7 @@ fn run_inner(a: &[String], out: &Out) -> Res<i32> {
             let job = cli_job(out);
             let plan = backup::plan_cleanup(&p, work.as_deref(), &job)?;
             out.line(format!("\rCaches: {}. Bouwbestanden in de werkmap: {} ({} mappen).", files::size(plan.cache_bytes), files::size(plan.build_bytes), plan.build.len()));
+            out.line(OWN_RISK);
             if !has("--yes") {
                 out.line("Voeg --yes toe om de caches te verwijderen (en --build-output voor de bouwbestanden).");
                 return Ok(3);
@@ -288,6 +291,8 @@ fn check_all(config: &Config, out: &Out) -> bool {
     }
     ok
 }
+
+const OWN_RISK: &str = "Op eigen risico: maak eerst zelf een back-up van je projecten en Claude-gegevens en controleer die.";
 
 /// Progress on one console line.
 fn cli_job(out: &Out) -> Job {
